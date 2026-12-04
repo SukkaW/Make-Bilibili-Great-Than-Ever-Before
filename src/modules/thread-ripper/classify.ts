@@ -1,5 +1,5 @@
 import { isAbortErrorLike } from 'foxts/abort-error';
-import { isP2PCDNDomain } from '../../core/player/cdn-classify';
+import { isP2PRedirect } from '../../core/player/cdn-classify';
 import { MediaOutcome } from '../../core/player/host-model';
 import type { ContentRange } from '../../core/player/range';
 
@@ -11,7 +11,7 @@ export function classifyResponse(
   contentRange: ContentRange | null,
   expected: { start: number, end: number, total: number | null }
 ): MediaOutcome {
-  if (response.redirected && isP2PCDNDomain(hostnameOf(response.url))) {
+  if (isP2PRedirect(response)) {
     return MediaOutcome.Redirect;
   }
 
@@ -60,13 +60,4 @@ export function classifyError(error: unknown, abortReason: AbortReason | null, r
 /** Outcomes after which the same bytes are worth asking for again elsewhere */
 export function isRetryable(outcome: MediaOutcome): boolean {
   return outcome !== MediaOutcome.Ok && outcome !== MediaOutcome.Canceled && outcome !== MediaOutcome.Integrity && outcome !== MediaOutcome.EofClamp;
-}
-
-/** `''` for an invalid URL */
-export function hostnameOf(url: string) {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
 }

@@ -16,6 +16,7 @@ const knownP2pCdnDomainPattern = createRetrieKeywordFilter([
   '.ahdohpiechei.com', // 七牛云 PCDN
   '.mountaintoys.cn',
   '.bvmlt.top',
+  'yirujs.com',
 
   'upos-sz-mirror14b.bilivideo.com' // mirror type, upgcxcode, but it has no valid SSL cert, its SSL cert is for PCDN (*.bilivideo.cn)
 ]);
@@ -42,6 +43,18 @@ export function isMirrorHost(hostname: string): boolean {
  */
 export function isAkamaiHost(hostname: string): boolean {
   return hostname.endsWith('.akamaized.net');
+}
+
+/** Whether a followed redirect landed on a known P2P / PCDN domain */
+export function isP2PRedirect(response: Pick<Response, 'redirected' | 'url'>): boolean {
+  if (!response.redirected) {
+    return false;
+  }
+  try {
+    return isP2PCDNDomain(new URL(response.url).hostname);
+  } catch {
+    return false;
+  }
 }
 
 const knownNonVideoPattern = createRetrieKeywordFilter([
