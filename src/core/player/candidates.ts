@@ -67,11 +67,14 @@ const SEED_HOSTS = [
   'upos-sz-mirrorcos.bilivideo.com',
   'upos-sz-mirrorcoso1.bilivideo.com',
   'upos-sz-mirrorcosb.bilivideo.com',
+  'upos-sz-staticcos-cmask.bilivideo.com',
   'upos-sz-mirrorcosov.bilivideo.com',
   'upos-sz-mirroraliov.bilivideo.com',
   'upos-sz-estgoss.bilivideo.com',
   'cn-hk-eq-01-01.bilivideo.com',
-  'cn-hk-eq-01-03.bilivideo.com'
+  'cn-hk-eq-01-03.bilivideo.com',
+  'cn-hk-eq-01-09.bilivideo.com',
+  'cn-hk-eq-01-13.bilivideo.com'
 ];
 
 /**
