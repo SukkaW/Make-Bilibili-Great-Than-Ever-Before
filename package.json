@@ -21,28 +21,28 @@
   "license": "MIT",
   "dependencies": {
     "@types/tampermonkey": "^5.5.0",
-    "fake-indexeddb": "^6.2.5",
+    "fake-indexeddb": "^6.2.9",
     "fast-percentile": "^1.0.0",
     "flru": "^1.0.2",
-    "foxts": "^5.9.1",
-    "xbits": "^0.2.0"
+    "foxts": "^5.9.2",
+    "xbits": "^0.2.1"
   },
   "devDependencies": {
-    "@eslint-sukka/node": "^9.2.0",
+    "@eslint-sukka/node": "^9.3.0",
     "@rollup/plugin-commonjs": "^28.0.9",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-replace": "^6.0.3",
-    "@swc/core": "^1.16.18",
-    "@swc/helpers": "^0.5.23",
-    "@types/node": "^22.20.5",
+    "@swc/core": "^1.16.30",
+    "@swc/helpers": "^0.5.24",
+    "@types/node": "^22.20.7",
     "bumpp": "^10.4.1",
-    "eslint": "^10.12.0",
-    "eslint-config-sukka": "^9.2.0",
-    "eslint-formatter-sukka": "^9.2.0",
-    "rollup": "^4.64.7",
-    "rollup-plugin-swc3": "^0.12.1",
+    "eslint": "^10.16.0",
+    "eslint-config-sukka": "^9.3.0",
+    "eslint-formatter-sukka": "^9.3.0",
+    "rollup": "^4.70.0",
+    "rollup-plugin-swc3": "^0.12.3",
     "rollup-plugin-userscript-metablock": "^0.7.1",
     "typescript": "^6.0.3"
   },
-  "packageManager": "pnpm@12.11.2"
+  "packageManager": "pnpm@12.26.0"
 }
