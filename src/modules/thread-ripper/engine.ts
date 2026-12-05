@@ -11,7 +11,7 @@
  *   stalled gets a racer elsewhere. Once both racers receive, the one behind goes, except one on a
  *   host never measured before it has `PROBE_BYTES`, enough to measure the host.
  * - Exploring: a host never measured is unknown, never ranked against measured ones. Racers that
- *   explore go to such hosts, and each request with several pieces races one of them on one
+ *   explore go to such hosts, and each request with several pieces races pieces on them
  * - Offload: with slots free and nothing waiting, the piece expected to finish last has its tail
  *   cut off to the fastest measured host not on it, so that both finish together.
  * - Failure: retried on other hosts; when none is left, the XHR fails, and the player's retry goes
@@ -23,6 +23,7 @@
 
 import { clamp } from 'foxts/clamp';
 import { noop } from 'foxts/noop';
+import { pickOne } from 'foxts/pick-random';
 import { p } from 'fast-percentile';
 import { ibytes, prettyBandwidth } from 'xbits';
 import { logger } from '../../logger';
@@ -102,6 +103,8 @@ const RELAXED = 2;
 const URGENCY_FACTOR = [0.7, 0.85, 2] as const;
 /** Hosts a request in one piece starts on */
 const RACE_WIDTH = [3, 2, 1] as const;
+/** Max pieces raced on unprobed hosts per multi-piece job until every host has been probed once */
+const EXPLORE_WIDTH = 3;
 /** The gaps between an attempt's chunks are reported as their 90th percentile */
 const p90 = p(90);
 
@@ -279,12 +282,27 @@ export function createThreadRipper(player: MakeBilibiliGreatThanEverBeforeHook['
     }
     if (count === 1) {
       race(job);
-    } else if (job.segments[count - 1].attempts.size > 0) {
-      // One piece is raced on a host never measured, if any: that measures it, at no risk to the
-      // request (`choose`)
-      const seg = job.segments[count - 1];
-      if (eligible(hostsOf(job, 0, now), seg, null).some(option => !option.estimate.measured)) {
-        duplicate(job, seg, true);
+    } else {
+      // Race pieces on untested hosts at no risk to the request: up to `EXPLORE_WIDTH` pieces
+      // while never-probed hosts remain, else at most one piece to retry unmeasured hosts
+      let explored = 0;
+      for (let i = count - 1; i >= 0 && explored < EXPLORE_WIDTH; i--) {
+        const seg = job.segments[i];
+        if (seg.attempts.size === 0) {
+          continue;
+        }
+        const untested = preferred(eligible(hostsOf(job, 0, now), seg, null).filter(option => !option.estimate.measured), false);
+        if (untested.length === 0) {
+          break;
+        }
+        const hasUnprobed = untested.some(option => model.lastProbedAt(option.hostname, file) === -Infinity);
+        if (!hasUnprobed && explored > 0) {
+          break;
+        }
+        if (!duplicate(job, seg, true)) {
+          break;
+        }
+        explored++;
       }
     }
     return job;
@@ -656,6 +674,9 @@ export function createThreadRipper(player: MakeBilibiliGreatThanEverBeforeHook['
     };
     rotation++;
     busy.set(hostname, (busy.get(hostname) ?? 0) + 1);
+    if (seg.end - att.pos + 1 >= FULL_SAMPLE) {
+      model.noteProbe(hostname, job.file, att.startedAt);
+    }
     // Work resumes after idle: silence from every host means the network is down only from here on
     if (running.size === 0) {
       model.noteBytes(att.startedAt);
@@ -866,12 +887,55 @@ export function createThreadRipper(player: MakeBilibiliGreatThanEverBeforeHook['
       return null;
     }
     const explore = racer === null ? job.cls === RELAXED : racer === 'explore';
-    const chosen = choose(options, explore, dup || bytes < SMALL_PIECE || job.segments.length === 1);
+    const preferListed = racer === null && job.cls !== RELAXED;
+    const chosen = choose(options, job.file, explore, preferListed, dup || bytes < SMALL_PIECE || job.segments.length === 1);
     if (seg.tried.has(chosen.hostname)) {
       // Every usable host was tried: a new round starts with this one
       seg.tried.clear();
     }
     return chosen;
+  }
+
+  /**
+   * Among the hosts that may carry a piece. A host never measured is unknown: its speed depends on
+   * whether its edge has the file and on the path to it, so it is never ranked against measured
+   * ones. Before anything is measured, or to `explore`, such a host first (tier preference, never
+   * probed on this video before already-probed ones, least active, tie-broken randomly); else, for
+   * a `small` piece, the measured host expected to finish first, otherwise the least busy
+   */
+  function choose(options: HostOption[], file: MediaFile, explore: boolean, preferListed: boolean, small: boolean): HostOption {
+    const untested = options.filter(option => !option.estimate.measured);
+    if (untested.length > 0 && (explore || untested.length === options.length)) {
+      return pickUntested(untested, file, preferListed);
+    }
+    const measured = options.filter(option => option.estimate.measured);
+    return small ? fastest(measured) : leastBusy(measured);
+  }
+
+  function pickUntested(options: HostOption[], file: MediaFile, preferListed: boolean): HostOption {
+    // Apply tier preference first: listed hosts for unmeasured primaries, and always direct
+    // mirror/bcache hosts ahead of fallback tiers (Source / Proxy / P2P)
+    let pool = preferred(options, preferListed);
+
+    // Never-probed on this video (`-Infinity`) before `minActive` so an in-flight `< FULL_SAMPLE`
+    // fetch cannot make `start()`'s `hasUnprobed` loop spin on already-probed hosts; once every
+    // host in `pool` has been probed once, prefer idle hosts before oldest probe
+    const unprobed = pool.filter(option => model.lastProbedAt(option.hostname, file) === -Infinity);
+    if (unprobed.length > 0) {
+      pool = leastActive(unprobed);
+    } else {
+      pool = leastActive(pool);
+      let oldestProbe = Infinity;
+      for (let i = 0, len = pool.length; i < len; i++) {
+        const at = model.lastProbedAt(pool[i].hostname, file);
+        if (at < oldestProbe) {
+          oldestProbe = at;
+        }
+      }
+      pool = pool.filter(option => model.lastProbedAt(option.hostname, file) === oldestProbe);
+    }
+
+    return pickOne(pool);
   }
 
   function hasAlternative(job: Job, seg: Segment, now: number) {
@@ -1097,33 +1161,30 @@ function ownersOf(hosts: HostOption[]): Set<string> | null {
 }
 
 /**
- * Among the hosts that may carry a piece. A host never measured is unknown: its speed depends on
- * whether its edge has the file and on the path to it, so it is never ranked against measured
- * ones. Before anything is measured, or to `explore`, such a host first (the addresses Bilibili
- * listed, then the least busy); else, for a `small` piece, the measured host expected to finish
- * first, otherwise the least busy
- */
-function choose(options: HostOption[], explore: boolean, small: boolean): HostOption {
-  const untested = options.filter(option => !option.estimate.measured);
-  if (untested.length > 0 && (explore || untested.length === options.length)) {
-    return leastBusy(preferred(untested));
-  }
-  const measured = options.filter(option => option.estimate.measured);
-  return small ? fastest(measured) : leastBusy(measured);
-}
-
-/**
  * Among hosts nothing is measured on yet: the addresses Bilibili issued for this file first (when
- * only the assigned hosts are good, the moved signatures are 13 ways to wait), then the signatures
- * moved onto other hosts, last the rest. Mirror and bcache hosts are peers at every step
+ * `preferListed` is true: when only the assigned hosts are good, the moved signatures are many
+ * ways to wait), then direct mirror/bcache hosts, last fallback tiers (Source / Proxy / P2P).
+ * Mirror and bcache hosts are peers at every step
  */
-function preferred(options: HostOption[]): HostOption[] {
-  const listed = options.filter(option => option.candidate.tier <= CandidateTier.ListedBcache);
-  if (listed.length > 0) {
-    return listed;
+function preferred(options: HostOption[], preferListed: boolean): HostOption[] {
+  if (preferListed) {
+    const listed = options.filter(option => option.candidate.tier <= CandidateTier.ListedBcache);
+    if (listed.length > 0) {
+      return listed;
+    }
   }
   const moved = options.filter(option => option.candidate.tier <= CandidateTier.Bcache);
   return moved.length > 0 ? moved : options;
+}
+
+function leastActive(options: HostOption[]): HostOption[] {
+  let minActive = Infinity;
+  for (let i = 0, len = options.length; i < len; i++) {
+    if (options[i].active < minActive) {
+      minActive = options[i].active;
+    }
+  }
+  return options.filter(option => option.active === minActive);
 }
 
 function leastBusy(options: HostOption[]): HostOption {

@@ -68,7 +68,9 @@ interface Speed {
   /** Bytes per ms of one request */
   readonly rate: number[],
   /** 90th percentile gap between the chunks of a request, ms */
-  readonly gap: number[]
+  readonly gap: number[],
+  /** Last time this host was probed on a measurable range for this video, `-Infinity` if never */
+  probedAt: number
 }
 
 /** One host's reliability. Times are performance.now() ms */
@@ -150,6 +152,23 @@ export function isExcluded({ hostname, href }: Pick<MediaAddress, 'hostname' | '
   return byHost !== undefined && ((byHost.get(hostname) ?? 0) > now || (byHost.get(href) ?? 0) > now);
 }
 
+/** Record that a host was probed on a range large enough to measure speed for this video */
+export function noteProbe(hostname: string, file: MediaFile, now: number) {
+  const byHost = speedsOf(file);
+  let speed = byHost.get(hostname);
+  if (speed === undefined) {
+    speed = { ttfb: [], rate: [], gap: [], probedAt: now };
+    byHost.set(hostname, speed);
+  } else {
+    speed.probedAt = now;
+  }
+}
+
+/** When this host was last probed on a measurable range for this video, `-Infinity` if never */
+export function lastProbedAt(hostname: string, file: MediaFile): number {
+  return speedsOf(file).get(hostname)?.probedAt ?? -Infinity;
+}
+
 /**
  * @param sample `ttfb` in ms, or how long it waited without one when that says the host is slow;
  * `rate` in bytes per ms after the first chunk, `partial` when the transfer was cut short (only
@@ -159,7 +178,7 @@ export function recordSpeed(hostname: string, file: MediaFile, sample: { ttfb: n
   const byHost = speedsOf(file);
   let speed = byHost.get(hostname);
   if (speed === undefined) {
-    speed = { ttfb: [], rate: [], gap: [] };
+    speed = { ttfb: [], rate: [], gap: [], probedAt: -Infinity };
     byHost.set(hostname, speed);
   }
   const { ttfb, rate, gap } = sample;

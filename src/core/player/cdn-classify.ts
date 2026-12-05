@@ -2,7 +2,7 @@ import { createRetrieKeywordFilter } from 'foxts/retrie';
 import { split0th } from 'foxts/split-nth';
 import type { ReadonlyURL } from '../../utils/readonly-url';
 
-export const mirrorRegex = /^https?:\/\/(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)\/upgcxcode/;
+export const mirrorRegex = /^https?:\/\/(?:upos-\w+-(?!302)[\w-]+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)\/upgcxcode/;
 /** `exp=<unix>` among the `~`-separated fields of Akamai's `hdnts` token */
 const AKAMAI_TOKEN_EXPIRY_RE = /(?:^|~)exp=(\d+)/;
 export const mCdnTfRegex = /^https?:\/\/(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?::\d{1,5})?\/v\d\/resource/;
