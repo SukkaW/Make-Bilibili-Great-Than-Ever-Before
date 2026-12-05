@@ -7,7 +7,7 @@ export type AbortReason = MediaOutcome.Canceled | MediaOutcome.Stall;
 
 /** `Ok` only for a 206 whose `Content-Range` is the range asked for, of the file size known so far */
 export function classifyResponse(
-  response: Pick<Response, 'status' | 'redirected' | 'url'>,
+  response: Pick<Response, 'type' | 'status' | 'redirected' | 'url'>,
   contentRange: ContentRange | null,
   expected: { start: number, end: number, total: number | null }
 ): MediaOutcome {

@@ -45,8 +45,18 @@ export function isAkamaiHost(hostname: string): boolean {
   return hostname.endsWith('.akamaized.net');
 }
 
-/** Whether a followed redirect landed on a known P2P / PCDN domain */
-export function isP2PRedirect(response: Pick<Response, 'redirected' | 'url'>): boolean {
+/** Whether a response is a blocked redirect: an opaque manual redirect, or a followed redirect landing on a known P2P / PCDN domain */
+export function isP2PRedirect(response: Pick<Response, 'type' | 'status' | 'redirected' | 'url'>): boolean {
+  if (
+    response.type === 'opaqueredirect'
+    || response.status === 301
+    || response.status === 302
+    || response.status === 303
+    || response.status === 307
+    || response.status === 308
+  ) {
+    return true;
+  }
   if (!response.redirected) {
     return false;
   }

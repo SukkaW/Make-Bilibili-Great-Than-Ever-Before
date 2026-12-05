@@ -17,7 +17,7 @@ import { logger } from '../../logger';
 import { getUrlFromRequest } from '../../utils/get-url-from-request';
 import type { ReadonlyURL } from '../../utils/readonly-url';
 import type { MakeBilibiliGreatThanEverBeforeHook, XhrResponder, XhrSendContext } from '../../types';
-import { isKnownNonVideoUrl, isP2PRedirect } from './cdn-classify';
+import { isAkamaiHost, isKnownNonVideoUrl, isP2PRedirect } from './cdn-classify';
 import { defaultCandidate, findCandidate, isCandidateUsable, mediaCandidates } from './candidates';
 import type { MediaCandidate } from './candidates';
 import * as hosts from './host-model';
@@ -385,7 +385,7 @@ function serveDirect(request: MediaXhrRequest, initial: MediaCandidate, nativeFe
             mode: 'cors',
             credentials: 'same-origin',
             cache: 'default',
-            redirect: 'follow',
+            redirect: isAkamaiHost(current.hostname) ? 'follow' : 'manual',
             referrerPolicy: 'strict-origin-when-cross-origin',
             signal: sink.signal
           });
@@ -405,7 +405,7 @@ function serveDirect(request: MediaXhrRequest, initial: MediaCandidate, nativeFe
         }
         logger.warn('[player-interceptor] P2P redirect detected in XHR, retrying on another host', {
           from: current.hostname,
-          to: res.url
+          to: res.type === 'opaqueredirect' ? 'opaqueredirect' : res.url
         });
         current = defaultCandidate(
           request.candidates.filter(candidate => !tried.has(candidate.hostname)),

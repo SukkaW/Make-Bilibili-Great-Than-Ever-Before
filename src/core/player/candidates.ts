@@ -60,7 +60,7 @@ const DEADLINE_MARGIN_MS = 60 * 1000;
  */
 const SEED_HOSTS = [
   'upos-sz-mirrorali.bilivideo.com',
-  'upos-sz-mirrorhw.bilivideo.com',
+  // 'upos-sz-mirrorhw.bilivideo.com', -- redirected to P2P CDN
   'upos-sz-mirrorbos.bilivideo.com',
   'upos-sz-mirror08c.bilivideo.com',
   'upos-sz-mirrorbd.bilivideo.com',

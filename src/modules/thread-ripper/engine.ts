@@ -30,6 +30,7 @@ import { logger } from '../../logger';
 import type { MediaServePhase } from '../../core/player';
 import { CandidateTier } from '../../core/player/candidates';
 import type { MediaCandidate } from '../../core/player/candidates';
+import { isAkamaiHost } from '../../core/player/cdn-classify';
 import { MediaOutcome } from '../../core/player/host-model';
 import type { HostEstimate } from '../../core/player/host-model';
 import type { ByteRange } from '../../core/player/range';
@@ -387,9 +388,9 @@ export function createThreadRipper(player: MakeBilibiliGreatThanEverBeforeHook['
         // Like the page's XHR. `no-store` would add `Cache-Control: no-cache` and `Pragma: no-cache`,
         // which upos hosts ignore but Akamai may honour by going upstream
         cache: 'default',
-        // Like the page's XHR. A redirect is not necessarily a P2P CDN: Akamai may send to an edge,
-        // an extension may clean the URL (AdGuard's 307). One landing on a P2P CDN is refused
-        redirect: 'follow',
+        // Only Akamai is allowed to redirect to an edge; non-Akamai hosts use `manual` so the
+        // browser stops at the 3xx (`opaqueredirect`) without ever contacting a PCDN target
+        redirect: isAkamaiHost(att.hostname) ? 'follow' : 'manual',
         referrerPolicy: 'strict-origin-when-cross-origin',
         priority: job.cls === RELAXED ? 'auto' : 'high',
         signal: att.controller.signal
