@@ -94,11 +94,7 @@ const WARM_MS = 30 * 1000;
 const NETWORK_DOWN_MS = 3000;
 /** Failures that the viewer's own network going away produces on every host at once */
 const CONNECTION_FAILURES = new Set<MediaOutcome>([
-  MediaOutcome.ConnectFail,
-  MediaOutcome.Network,
-  MediaOutcome.Stall,
-  MediaOutcome.Truncated,
-  MediaOutcome.Reset
+  MediaOutcome.ConnectFail, MediaOutcome.Network, MediaOutcome.Stall, MediaOutcome.Truncated, MediaOutcome.Reset
 ]);
 
 const hosts = new Map<string, HostRecord>();
@@ -110,25 +106,22 @@ const exclusions = flru<Map<string, number>>(256);
 let lastBytesAt = -Infinity;
 
 export function estimate(hostname: string, file: MediaFile, bytes: number): HostEstimate {
-  const own = speedsOf(file).get(hostname);
+  const own = speeds.get(file.videoKey)?.get(hostname);
   const rate = own && robust(own.rate, false);
   const typical = typicalSpeed(file);
-  const cold = performance.now() - get(hostname).lastUsedAt > WARM_MS;
+  const cold = performance.now() - (hosts.get(hostname)?.lastUsedAt ?? -Infinity) > WARM_MS;
   const ttfb = ((own && robust(own.ttfb, true)) ?? typical.ttfb) * (cold ? 2 : 1);
-  return {
-    ttfb,
-    rate: rate ?? typical.rate,
-    eta: ttfb + bytes / (rate ?? typical.rate),
-    measured: rate != null,
-    gap: own ? robust(own.gap, true) : null
-  };
+  const effectiveRate = rate ?? typical.rate;
+  return { ttfb, rate: effectiveRate, eta: ttfb + bytes / effectiveRate, measured: rate != null, gap: own ? robust(own.gap, true) : null };
 }
 
 /** The median over the hosts measured on this video, else what is assumed */
 export function typicalSpeed(file: MediaFile) {
+  const byHost = speeds.get(file.videoKey);
+  if (byHost === undefined) return { ttfb: PRIOR_TTFB, rate: PRIOR_RATE };
   const ttfbs: number[] = [];
   const rates: number[] = [];
-  for (const speed of speedsOf(file).values()) {
+  for (const speed of byHost.values()) {
     const ttfb = robust(speed.ttfb, true);
     const rate = robust(speed.rate, false);
     if (ttfb !== null) ttfbs.push(ttfb);
@@ -143,7 +136,7 @@ export function noteBytes(now: number) {
 }
 
 export function isCoolingDown(hostname: string, now: number) {
-  return get(hostname).cooldownUntil > now;
+  return (hosts.get(hostname)?.cooldownUntil ?? 0) > now;
 }
 
 /** The host lacks the file, or refuses this signed address of it */
@@ -154,19 +147,12 @@ export function isExcluded({ hostname, href }: Pick<MediaAddress, 'hostname' | '
 
 /** Record that a host was probed on a range large enough to measure speed for this video */
 export function noteProbe(hostname: string, file: MediaFile, now: number) {
-  const byHost = speedsOf(file);
-  let speed = byHost.get(hostname);
-  if (speed === undefined) {
-    speed = { ttfb: [], rate: [], gap: [], probedAt: now };
-    byHost.set(hostname, speed);
-  } else {
-    speed.probedAt = now;
-  }
+  getSpeed(hostname, file).probedAt = now;
 }
 
 /** When this host was last probed on a measurable range for this video, `-Infinity` if never */
 export function lastProbedAt(hostname: string, file: MediaFile): number {
-  return speedsOf(file).get(hostname)?.probedAt ?? -Infinity;
+  return speeds.get(file.videoKey)?.get(hostname)?.probedAt ?? -Infinity;
 }
 
 /**
@@ -175,12 +161,7 @@ export function lastProbedAt(hostname: string, file: MediaFile): number {
  * counted until a full one is known); `gap` in ms
  */
 export function recordSpeed(hostname: string, file: MediaFile, sample: { ttfb: number | null, rate: number | null, partial: boolean, gap: number | null }) {
-  const byHost = speedsOf(file);
-  let speed = byHost.get(hostname);
-  if (speed === undefined) {
-    speed = { ttfb: [], rate: [], gap: [], probedAt: -Infinity };
-    byHost.set(hostname, speed);
-  }
+  const speed = getSpeed(hostname, file);
   const { ttfb, rate, gap } = sample;
   push(speed.ttfb, ttfb);
   push(speed.rate, rate !== null && rate > 0 && (!sample.partial || speed.rate.length === 0) ? rate : null);
@@ -194,11 +175,9 @@ export function recordSpeed(hostname: string, file: MediaFile, sample: { ttfb: n
  */
 export function recordOutcome(address: Pick<MediaAddress, 'hostname' | 'href'>, file: MediaFile, outcome: MediaOutcome, now: number, alive: boolean) {
   const { hostname } = address;
-  get(hostname).lastUsedAt = now;
-  if (CONNECTION_FAILURES.has(outcome) && (alive || now - lastBytesAt > NETWORK_DOWN_MS)) {
-    return;
-  }
-  const host = get(hostname);
+  const host = getOrCreate(hosts, hostname, () => ({ lastUsedAt: -Infinity, cooldownUntil: 0, failureStreak: 0 }));
+  host.lastUsedAt = now;
+  if (CONNECTION_FAILURES.has(outcome) && (alive || now - lastBytesAt > NETWORK_DOWN_MS)) return;
   switch (outcome) {
     case MediaOutcome.Ok:
       lastBytesAt = now;
@@ -238,22 +217,18 @@ export function recordOutcome(address: Pick<MediaAddress, 'hostname' | 'href'>, 
   }
 }
 
-function get(hostname: string): HostRecord {
-  let host = hosts.get(hostname);
-  if (host === undefined) {
-    host = { lastUsedAt: -Infinity, cooldownUntil: 0, failureStreak: 0 };
-    hosts.set(hostname, host);
+function getOrCreate<V>(store: { get(k: string): V | undefined, set(k: string, v: V): unknown }, key: string, create: () => V): V {
+  let value = store.get(key);
+  if (value === undefined) {
+    value = create();
+    store.set(key, value);
   }
-  return host;
+  return value;
 }
 
-function speedsOf(file: MediaFile) {
-  let byHost = speeds.get(file.videoKey);
-  if (byHost === undefined) {
-    byHost = new Map();
-    speeds.set(file.videoKey, byHost);
-  }
-  return byHost;
+function getSpeed(hostname: string, file: MediaFile): Speed {
+  const byHost = getOrCreate(speeds, file.videoKey, () => new Map<string, Speed>());
+  return getOrCreate(byHost, hostname, () => ({ ttfb: [], rate: [], gap: [], probedAt: -Infinity }));
 }
 
 function cooldown(host: HostRecord, now: number, ms: number) {
@@ -262,29 +237,19 @@ function cooldown(host: HostRecord, now: number, ms: number) {
 }
 
 function exclude(hostname: string, file: MediaFile, until: number) {
-  let byHost = exclusions.get(file.key);
-  if (byHost === undefined) {
-    byHost = new Map();
-    exclusions.set(file.key, byHost);
-  }
-  byHost.set(hostname, until);
+  getOrCreate(exclusions, file.key, () => new Map<string, number>()).set(hostname, until);
 }
 
 /** The median, but a sudden turn for the worse shows at once: the two latest, both 2x worse than it */
 function robust(samples: readonly number[], higherIsWorse: boolean): number | null {
   const len = samples.length;
-  if (len === 0) {
-    return null;
-  }
+  if (len === 0) return null;
   const median = p50(samples as number[]);
+  if (len < 3) return median;
   const latest = samples[len - 1];
   const previous = samples[len - 2];
-  if (higherIsWorse && len >= 3 && latest > 2 * median && previous > 2 * median) {
-    return Math.min(latest, previous);
-  }
-  if (!higherIsWorse && len >= 3 && latest < median / 2 && previous < median / 2) {
-    return Math.max(latest, previous);
-  }
+  if (higherIsWorse && latest > 2 * median && previous > 2 * median) return Math.min(latest, previous);
+  if (!higherIsWorse && latest < median / 2 && previous < median / 2) return Math.max(latest, previous);
   return median;
 }
 

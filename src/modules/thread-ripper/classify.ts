@@ -11,27 +11,19 @@ export function classifyResponse(
   contentRange: ContentRange | null,
   expected: { start: number, end: number, total: number | null }
 ): MediaOutcome {
-  if (isP2PRedirect(response)) {
-    return MediaOutcome.Redirect;
-  }
+  if (isP2PRedirect(response)) return MediaOutcome.Redirect;
 
   const { status } = response;
   if (status === 206) {
     // Without it, which bytes came back is unknown: every tested host exposes it
-    if (contentRange === null) {
-      return MediaOutcome.Unverifiable;
-    }
-    if (contentRange.start !== expected.start) {
-      return MediaOutcome.BadRange;
-    }
+    if (contentRange === null) return MediaOutcome.Unverifiable;
+    if (contentRange.start !== expected.start) return MediaOutcome.BadRange;
     if (contentRange.end !== expected.end) {
       return contentRange.end < expected.end && contentRange.total !== null && contentRange.end === contentRange.total - 1
         ? MediaOutcome.EofClamp
         : MediaOutcome.BadRange;
     }
-    if (expected.total !== null && contentRange.total !== null && contentRange.total !== expected.total) {
-      return MediaOutcome.StaleObject;
-    }
+    if (expected.total !== null && contentRange.total !== null && contentRange.total !== expected.total) return MediaOutcome.StaleObject;
     return MediaOutcome.Ok;
   }
 
@@ -45,15 +37,9 @@ export function classifyResponse(
 
 /** A failed fetch() or body read */
 export function classifyError(error: unknown, abortReason: AbortReason | null, receivedBytes: number, headersReceived: boolean, elapsedMs: number): MediaOutcome {
-  if (abortReason !== null) {
-    return abortReason;
-  }
-  if (isAbortErrorLike(error)) {
-    return MediaOutcome.Canceled;
-  }
-  if (headersReceived) {
-    return receivedBytes > 0 ? MediaOutcome.Reset : MediaOutcome.Truncated;
-  }
+  if (abortReason !== null) return abortReason;
+  if (isAbortErrorLike(error)) return MediaOutcome.Canceled;
+  if (headersReceived) return receivedBytes > 0 ? MediaOutcome.Reset : MediaOutcome.Truncated;
   return elapsedMs < 150 ? MediaOutcome.ConnectFail : MediaOutcome.Network;
 }
 
