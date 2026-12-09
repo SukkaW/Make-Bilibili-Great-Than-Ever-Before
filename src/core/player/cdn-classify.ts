@@ -109,9 +109,9 @@ export function classifyCdnUrl(url: ReadonlyURL): CdnUrlClass {
       //
       // upos-sz-mirrorcoso1.bilivideo.com os=mcdn
       // upos-*-302.bilivideo.com (HTTP 302 p2p cdn)
-      return url.searchParams.get('os') !== 'mcdn' && !isP2PCDNDomain(url.hostname)
-        ? 'mirror'
-        : 'mcdn-upgcxcode';
+      return url.searchParams.get('os') === 'mcdn' || isP2PCDNDomain(url.hostname)
+        ? 'mcdn-upgcxcode'
+        : 'mirror';
     }
     return isP2PCDNDomain(url.hostname) ? 'mcdn-upgcxcode' : 'bcache';
   }

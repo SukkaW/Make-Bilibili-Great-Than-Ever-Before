@@ -435,7 +435,7 @@ function serveDirect(request: MediaXhrRequest, initial: MediaCandidate, nativeFe
       }
 
       const rawLength = response.headers.get('content-length');
-      const parsedLength = rawLength !== null && rawLength.trim() !== '' ? Number(rawLength) : Number.NaN;
+      const parsedLength = rawLength === null || rawLength.trim() === '' ? Number.NaN : Number(rawLength);
       const knownTotal = Number.isSafeInteger(parsedLength) && parsedLength >= 0 ? parsedLength : null;
       const chunks: Uint8Array[] = [];
       let loaded = 0;

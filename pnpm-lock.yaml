@@ -205,8 +205,8 @@ importers:
         version: 0.2.1
     devDependencies:
       '@eslint-sukka/node':
-        specifier: ^9.3.1
-        version: 9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
+        specifier: ^9.3.2
+        version: 9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
       '@rollup/plugin-commonjs':
         specifier: ^28.0.9
         version: 28.0.9(rollup@4.70.1)
@@ -232,11 +232,11 @@ importers:
         specifier: ^10.16.0
         version: 10.16.0(jiti@2.6.1)
       eslint-config-sukka:
-        specifier: ^9.3.1
-        version: 9.3.1(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3))(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
+        specifier: ^9.3.2
+        version: 9.3.2(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3))(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
       eslint-formatter-sukka:
-        specifier: ^9.3.1
-        version: 9.3.1(eslint@10.16.0(jiti@2.6.1))
+        specifier: ^9.3.2
+        version: 9.3.2(eslint@10.16.0(jiti@2.6.1))
       rollup:
         specifier: ^4.70.1
         version: 4.70.1
@@ -277,13 +277,13 @@ packages:
     resolution: {integrity: sha512-EriSTlt5OC9/7SXkRSCAhfSxxoSUgBm33OH+IkwbdpgoqsSsUg7y3uh+IICI/Qg4BBWr3U2i39RpmycbxMq4ew==}
     engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
 
-  '@eslint-sukka/eslint-plugin-stylistic@9.3.1':
-    resolution: {integrity: sha512-gKjJgAZ3z5fKfvlMYp8Gm5YVy+ZRKSkyUZIku/hZs2xbUMnGISdoQGqS0dsItxK/2sc/3h8AUU5sDV2W3GANCg==}
+  '@eslint-sukka/eslint-plugin-stylistic@9.3.2':
+    resolution: {integrity: sha512-LC3OLJyxl+vtxB3GEYvj2G1i4sQvfoyS2QanFNSqPyOex8eZ1jQi6uT79kKIoIK+04VhJ4A8/XY3xcLu1WRkKA==}
     peerDependencies:
       eslint: '*'
 
-  '@eslint-sukka/eslint-plugin-sukka-full@9.3.1':
-    resolution: {integrity: sha512-9U8gFMKzgKW5zSy1fn8vv2vpFSXRIscwiTx99Dgz/c3oDk3Z4wdvGmrOnNfted0ZPCFXv+btb6cjywIoOZprlQ==}
+  '@eslint-sukka/eslint-plugin-sukka-full@9.3.2':
+    resolution: {integrity: sha512-KCHdOA9CuC0XPZYaGPNzA6EwDIC5PXzbZKImsAycLX/TkH52umbXS/i1hkf3JeS3LCCkp7NIwMO58gz+14ycng==}
     peerDependencies:
       eslint: '*'
       typescript: '*'
@@ -291,11 +291,11 @@ packages:
       typescript:
         optional: true
 
-  '@eslint-sukka/node@9.3.1':
-    resolution: {integrity: sha512-Hiti+2f/Ki7YkC7zoWIL+bPKrxgA/Ssgs6z3Igx7p9rWvaUKiqdSBCfV6N9SIEUEo5WOLxJf/2F467bEafGhCg==}
+  '@eslint-sukka/node@9.3.2':
+    resolution: {integrity: sha512-CvfQsrgrknJVA3iARRtXUkK7fE/8sTzFhHBVRNXINHle3VFracWEnaH+aW6TosLBvG5LUZN8zzAKCJRV2yO2Kg==}
 
-  '@eslint-sukka/shared@9.3.1':
-    resolution: {integrity: sha512-RhAH4OlLUcNDM7U9EneeVkWQZw7y+HbReAFphL6eOqRR28bgaEy/fa3AigjCyBTjqRgrEPiVQ7hxSSRAVFoawA==}
+  '@eslint-sukka/shared@9.3.2':
+    resolution: {integrity: sha512-6yWOJlptlmHPPB6Ik5QL9m1xaFd3N0TAybSChh5BuFYls3EpuOuDLPzvATq7XNIE5WoXdh/LJeJSBYitqkQSoQ==}
     peerDependencies:
       eslint: '*'
 
@@ -989,13 +989,13 @@ packages:
     peerDependencies:
       eslint: '>=6.0.0'
 
-  eslint-config-sukka@9.3.1:
-    resolution: {integrity: sha512-gOEMfOTJT3Iub1q6xCsvxSi8QgI78DtkXS/ODlFCkArs6cwSKfSnNYhX43PEwazWQ5eXBH+4SzWLlvIacdhw0w==}
+  eslint-config-sukka@9.3.2:
+    resolution: {integrity: sha512-PhygA5I0klsBDlfmSN+9rcx5cZCkr6w4YrvKfoYvCU177upZtIHmgoS3VgAKCTz4pZgxoY87jgXlbc99RVyJ0Q==}
     peerDependencies:
       eslint: '>=10.8.0'
 
-  eslint-formatter-sukka@9.3.1:
-    resolution: {integrity: sha512-XxNyBpmgvTH5OVk9JBmYwzZ4VIylvhwg38WUmcZk/6Ca8fhuoLdkxMVUHRW4DtLbDreecyp4I8moE2D3e30o7g==}
+  eslint-formatter-sukka@9.3.2:
+    resolution: {integrity: sha512-EucZQ+6XrPOio21am74DZXpyiug0NY92bHWLjdpGo6hAqtAh+JqoC9LMlYFNPshAsvATYE6jeM7m/S0QWQZJww==}
     peerDependencies:
       eslint: '*'
 
@@ -1588,13 +1588,13 @@ snapshots:
 
   '@eslint-community/regexpp@4.12.2': {}
 
-  '@eslint-sukka/eslint-plugin-stylistic@9.3.1(eslint@10.16.0(jiti@2.6.1))':
+  '@eslint-sukka/eslint-plugin-stylistic@9.3.2(eslint@10.16.0(jiti@2.6.1))':
     dependencies:
       eslint: 10.16.0(jiti@2.6.1)
 
-  '@eslint-sukka/eslint-plugin-sukka-full@9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)':
+  '@eslint-sukka/eslint-plugin-sukka-full@9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)':
     dependencies:
-      '@eslint-sukka/shared': 9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
+      '@eslint-sukka/shared': 9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
       '@eslint/css-tree': 4.1.5
       eslint: 10.16.0(jiti@2.6.1)
       eslint-plugin-sukka: 10.5.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
@@ -1604,10 +1604,10 @@ snapshots:
       - '@typescript/native'
       - supports-color
 
-  '@eslint-sukka/node@9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)':
+  '@eslint-sukka/node@9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)':
     dependencies:
-      '@eslint-sukka/eslint-plugin-sukka-full': 9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
-      '@eslint-sukka/shared': 9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
+      '@eslint-sukka/eslint-plugin-sukka-full': 9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
+      '@eslint-sukka/shared': 9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
       eslint-plugin-n: 17.24.0(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
     transitivePeerDependencies:
       - '@typescript/native'
@@ -1615,7 +1615,7 @@ snapshots:
       - supports-color
       - typescript
 
-  '@eslint-sukka/shared@9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)':
+  '@eslint-sukka/shared@9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)':
     dependencies:
       '@package-json/types': 0.0.13
       '@typescript-eslint/utils': 8.75.0(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
@@ -2173,12 +2173,12 @@ snapshots:
       eslint: 10.16.0(jiti@2.6.1)
       semver: 7.8.5
 
-  eslint-config-sukka@9.3.1(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3))(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3):
+  eslint-config-sukka@9.3.2(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3))(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3):
     dependencies:
       '@eslint-community/eslint-plugin-eslint-comments': 4.8.1(eslint@10.16.0(jiti@2.6.1))
-      '@eslint-sukka/eslint-plugin-stylistic': 9.3.1(eslint@10.16.0(jiti@2.6.1))
-      '@eslint-sukka/eslint-plugin-sukka-full': 9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
-      '@eslint-sukka/shared': 9.3.1(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
+      '@eslint-sukka/eslint-plugin-stylistic': 9.3.2(eslint@10.16.0(jiti@2.6.1))
+      '@eslint-sukka/eslint-plugin-sukka-full': 9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
+      '@eslint-sukka/shared': 9.3.2(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
       '@eslint/config-helpers': 0.7.0
       '@eslint/js': 10.0.1(eslint@10.16.0(jiti@2.6.1))
       '@typescript-eslint/eslint-plugin': 8.75.0(@typescript-eslint/parser@8.75.0(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3))(eslint@10.16.0(jiti@2.6.1))(typescript@6.0.3)
@@ -2206,7 +2206,7 @@ snapshots:
       - supports-color
       - typescript
 
-  eslint-formatter-sukka@9.3.1(eslint@10.16.0(jiti@2.6.1)):
+  eslint-formatter-sukka@9.3.2(eslint@10.16.0(jiti@2.6.1)):
     dependencies:
       ci-info: 4.5.0
       eslint: 10.16.0(jiti@2.6.1)
