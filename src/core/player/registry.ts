@@ -124,7 +124,7 @@ export function toMediaAddress(url: ReadonlyURL): MediaAddress {
   };
 }
 
-function extractDash(json: Record<string, unknown>): Record<string, unknown> | null {
+export function extractDash(json: Record<string, unknown>): Record<string, unknown> | null {
   // normal video player, and pugv (cheese)
   if (isObject(json.data) && isObject(json.data.dash)) {
     return json.data.dash;

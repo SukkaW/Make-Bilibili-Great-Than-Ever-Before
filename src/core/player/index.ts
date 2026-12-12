@@ -79,10 +79,10 @@ export const player = {
 };
 
 /** Started once by the bootstrap, before any module runs */
-export function initPlayerInterceptor(hook: MakeBilibiliGreatThanEverBeforeHook) {
+export function initPlayerInterceptor(hook: MakeBilibiliGreatThanEverBeforeHook, filter?: (json: Record<string, unknown>) => boolean) {
   bootstrapHook = hook;
 
-  initPlayinfoCapture(hook, ingestPlayinfo);
+  initPlayinfoCapture(hook, ingestPlayinfo, filter);
 
   hook.onXhrSend((ctx) => {
     if (server === null && policy === null) {
