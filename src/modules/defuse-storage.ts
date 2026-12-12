@@ -35,7 +35,7 @@ const defuseStorage: MakeBilibiliGreatThanEverBeforeModule = {
     })(unsafeWindow.indexedDB.open);
 
     ((orignalLocalStorage) => {
-      for (let i = 0; i < orignalLocalStorage.length; i++) {
+      for (let i = orignalLocalStorage.length - 1; i >= 0; i--) {
         const key = orignalLocalStorage.key(i);
         if (key && defusedPattern(key)) {
           orignalLocalStorage.removeItem(key);
@@ -44,12 +44,9 @@ const defuseStorage: MakeBilibiliGreatThanEverBeforeModule = {
       }
 
       const store = new Map<string, string>();
-      const keys: string[] = Object.keys(orignalLocalStorage);
 
       const mockedLocalStorage: Storage = {
         setItem(key, value) {
-          keys.push(key);
-
           if (defusedPattern(key)) {
             if (process.env.DEBUG) {
               logger.trace('localStorage.setItem mocked:', { key, value });
@@ -80,11 +77,6 @@ const defuseStorage: MakeBilibiliGreatThanEverBeforeModule = {
           return orignalLocalStorage.getItem(key);
         },
         removeItem(key) {
-          const keyIndex = keys.indexOf(key);
-          if (keyIndex > -1) {
-            keys.splice(keys.indexOf(key), 1);
-          }
-
           if (defusedPattern(key)) {
             if (process.env.DEBUG) {
               logger.trace('localStorage.removeItem mocked:', { key });
@@ -107,15 +99,23 @@ const defuseStorage: MakeBilibiliGreatThanEverBeforeModule = {
 
           store.clear();
           orignalLocalStorage.clear();
-
-          keys.length = 0;
         },
         get length() {
           return store.size + localStorage.length;
         },
         key(index) {
-          const realIndex = keys.length - index - 1;
-          return keys[realIndex] ?? null;
+          const persisted = orignalLocalStorage.length;
+          if (index < persisted) {
+            return orignalLocalStorage.key(index);
+          }
+          let offset = index - persisted;
+          for (const key of store.keys()) {
+            if (offset === 0) {
+              return key;
+            }
+            offset--;
+          }
+          return null;
         }
       };
 
