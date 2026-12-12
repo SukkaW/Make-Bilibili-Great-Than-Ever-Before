@@ -111,7 +111,7 @@ declare global {
     }
     switch (hostname) {
       case 'www.bilibili.com': {
-        if (pathname.startsWith('/read/cv')) {
+        if (pathname.startsWith('/read/cv') || pathname.startsWith('/opus/')) {
           if (mod.onCV) {
             logger.log(`[${mod.name}] "onCV" ${unsafeWindow.location.href}`);
             mod.onCV(hook);
