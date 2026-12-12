@@ -13,10 +13,10 @@ import removeUselessUrlParams from './modules/remove-useless-url-params';
 import threadRipper from './modules/thread-ripper';
 import useSystemFonts from './modules/use-system-fonts';
 import type { FetchArgs, MakeBilibiliGreatThanEverBeforeHook, MakeBilibiliGreatThanEverBeforeModule, OnBeforeFetchHook } from './types';
-import disableAV1 from './modules/disable-av1';
+import disableAV1, { filterAV1 } from './modules/disable-av1';
 import defuseStorage from './modules/defuse-storage';
 import forceEnable4K from './modules/force-enable-4k';
-import { initModuleMenu } from './utils/module-menu';
+import { getEnabled, initModuleMenu } from './utils/module-menu';
 import { initPlayerInterceptor, player } from './core/player';
 import { PatchedXMLHttpRequest, xhrHooks } from './utils/xhr-override';
 import { disguiseAsNative } from './utils/fake-native-function';
@@ -91,7 +91,7 @@ declare global {
   };
 
   /** Always on, whatever is enabled: no-p2p and thread-ripper are its phases */
-  initPlayerInterceptor(hook);
+  initPlayerInterceptor(hook, getEnabled(disableAV1) ? filterAV1 : undefined);
 
   const hostname = unsafeWindow.location.hostname;
   const pathname = unsafeWindow.location.pathname;

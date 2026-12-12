@@ -18,7 +18,7 @@ export function initModuleMenu(mod: MakeBilibiliGreatThanEverBeforeModule) {
   return enabled;
 }
 
-function getEnabled(m: MakeBilibiliGreatThanEverBeforeModule) {
+export function getEnabled(m: MakeBilibiliGreatThanEverBeforeModule) {
   return GM_getValue<boolean>(KEY_PREFIX + m.name, m.defaultEnabled ?? true);
 }
 
