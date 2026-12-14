@@ -23,13 +23,15 @@ export function isPlayurlApi(url: string | ReadonlyURL): boolean {
  */
 export function initPlayinfoCapture(
   { onXhrResponse, onResponse }: Pick<MakeBilibiliGreatThanEverBeforeHook, 'onXhrResponse' | 'onResponse'>,
-  ingest: (json: object, meta: string) => void
+  ingest: (json: object, meta: string) => void,
+  filter?: (json: Record<string, unknown>) => boolean
 ) {
   let current: unknown = unsafeWindow.__playinfo__;
   let lastIngested: unknown = null;
 
   const ingestEmbedded = (value: unknown, meta: string) => {
     if (value !== lastIngested && isObject(value)) {
+      filter?.(value);
       lastIngested = value;
       ingest(value, meta);
     }
@@ -68,13 +70,18 @@ export function initPlayinfoCapture(
       try {
         const json: unknown = JSON.parse(response);
         if (isObject(json)) {
+          const changed = filter?.(json);
           ingest(json, 'playurl XHR API');
+          if (changed) {
+            return JSON.stringify(json);
+          }
         }
       } catch (e) {
         logger.error('Failed to parse playinfo XHR API JSON', e, { response });
       }
     } else if (isObject(response)) {
       // responseType: 'json'
+      filter?.(response);
       ingest(response, 'playurl XHR API (json)');
     }
     return response;
@@ -83,6 +90,9 @@ export function initPlayinfoCapture(
   onResponse((response, fetchArgs) => {
     const url = response.url || getUrlFromRequest(fetchArgs[0]);
     if (url && isPlayurlApi(url)) {
+      if (filter && response.ok && !response.bodyUsed) {
+        return filterResponse(response, filter, ingest);
+      }
       response
         .clone()
         .json()
@@ -95,4 +105,39 @@ export function initPlayinfoCapture(
     }
     return response;
   });
+}
+
+async function filterResponse(
+  response: Response,
+  filter: (json: Record<string, unknown>) => boolean,
+  ingest: (json: object, meta: string) => void
+): Promise<Response> {
+  try {
+    const data: unknown = await response.clone().json();
+    if (isObject(data)) {
+      const changed = filter(data);
+      ingest(data, 'playurl fetch API');
+      if (changed) {
+        const headers = new Headers(response.headers);
+        headers.delete('content-length');
+        headers.delete('content-encoding');
+        headers.delete('etag');
+        headers.delete('content-md5');
+        const result = Response.json(data, {
+          headers,
+          status: response.status,
+          statusText: response.statusText
+        });
+        Object.defineProperties(result, {
+          url: { value: response.url },
+          type: { value: response.type },
+          redirected: { value: response.redirected }
+        });
+        return result;
+      }
+    }
+  } catch (e) {
+    logger.warn('Could not filter playinfo', e);
+  }
+  return response;
 }

@@ -1,3 +1,5 @@
+import { extractDash } from '../core/player/registry';
+import { isObject } from '../utils/is-object';
 import { logger } from '../logger';
 import type { MakeBilibiliGreatThanEverBeforeModule } from '../types';
 
@@ -43,3 +45,34 @@ const disableAV1: MakeBilibiliGreatThanEverBeforeModule = {
 };
 
 export default disableAV1;
+
+const alternativeCodec = /^(?:avc1|hvc1|hev1)\./i;
+const av1Codec = /^av01\./i;
+
+// Keep qualities that the server only offers in AV1.
+export function filterAV1(json: Record<string, unknown>): boolean {
+  const dash = extractDash(json);
+  if (!dash || !Array.isArray(dash.video)) {
+    return false;
+  }
+  const videos: unknown[] = dash.video;
+  const alternatives = new Set<number>();
+  for (let i = 0, len = videos.length; i < len; i++) {
+    const item = videos[i];
+    if (isObject(item) && typeof item.id === 'number' && typeof item.codecs === 'string'
+      && alternativeCodec.test(item.codecs) && (item.baseUrl || item.base_url)) {
+      alternatives.add(item.id);
+    }
+  }
+  const filtered = videos.filter(item => {
+    if (!isObject(item) || typeof item.id !== 'number' || !alternatives.has(item.id)) {
+      return true;
+    }
+    return typeof item.codecs === 'string' ? !av1Codec.test(item.codecs) : item.codecid !== 13;
+  });
+  if (filtered.length === videos.length) {
+    return false;
+  }
+  dash.video = filtered;
+  return true;
+}
