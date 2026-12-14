@@ -1,6 +1,6 @@
 import type { MakeBilibiliGreatThanEverBeforeModule } from '../types';
 import { tagged as css } from 'foxts/tagged';
-import { onLoaded } from '../utils/on-load-event';
+import { onDOMContentLoaded, onLoaded } from '../utils/on-load-event';
 
 const optimizeStory: MakeBilibiliGreatThanEverBeforeModule = {
   name: 'optimize-story',
@@ -14,8 +14,16 @@ const optimizeStory: MakeBilibiliGreatThanEverBeforeModule = {
       #wide-mode-switch { margin-left: 0;margin-right: 20px; }
       .bili-dyn-list__item:has(.bili-dyn-card-goods), .bili-dyn-list__item:has(.bili-rich-text-module.goods) { display: none !important }
     `);
-    if (!localStorage.WIDE_OPT_OUT) {
-      document.documentElement.setAttribute('wide', 'wide');
+    const applyWideMode = () => {
+      if (!localStorage.getItem('WIDE_OPT_OUT')) {
+        document.documentElement.setAttribute('wide', 'wide');
+      }
+    };
+    // At document-start the HTML parser may not have created the root yet.
+    if (document.querySelector('html')) {
+      applyWideMode();
+    } else {
+      onDOMContentLoaded(applyWideMode);
     }
 
     onLoaded(() => {
@@ -28,7 +36,7 @@ const optimizeStory: MakeBilibiliGreatThanEverBeforeModule = {
       switchButton.textContent = '宽屏模式';
       switchButton.addEventListener('click', (e) => {
         e.preventDefault();
-        if (localStorage.WIDE_OPT_OUT) {
+        if (localStorage.getItem('WIDE_OPT_OUT')) {
           localStorage.removeItem('WIDE_OPT_OUT');
           document.documentElement.setAttribute('wide', 'wide');
         } else {
