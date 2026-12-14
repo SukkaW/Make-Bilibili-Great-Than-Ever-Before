@@ -111,7 +111,7 @@ const defuseStorage: MakeBilibiliGreatThanEverBeforeModule = {
           keys.length = 0;
         },
         get length() {
-          return store.size + localStorage.length;
+          return store.size + orignalLocalStorage.length;
         },
         key(index) {
           const realIndex = keys.length - index - 1;
