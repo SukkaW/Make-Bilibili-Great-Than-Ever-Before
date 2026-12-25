@@ -104,6 +104,8 @@ const speeds = flru<Map<string, Speed>>(32);
 const exclusions = flru<Map<string, number>>(256);
 /** Last time bytes arrived from any host */
 let lastBytesAt = -Infinity;
+/** Media requests currently in flight across all interceptors */
+let inFlight = 0;
 
 export function estimate(hostname: string, file: MediaFile, bytes: number): HostEstimate {
   const own = speeds.get(file.videoKey)?.get(hostname);
@@ -134,6 +136,21 @@ export function typicalSpeed(file: MediaFile) {
 export function noteBytes(now: number) {
   if (now > lastBytesAt) {
     lastBytesAt = now;
+  }
+}
+
+/** A media request started: if nothing else was in flight, silence only counts from now on */
+export function beginFlight(now: number) {
+  if (inFlight === 0) {
+    noteBytes(now);
+  }
+  inFlight++;
+}
+
+/** A media request ended */
+export function endFlight() {
+  if (inFlight > 0) {
+    inFlight--;
   }
 }
 

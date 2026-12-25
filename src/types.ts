@@ -33,13 +33,33 @@ export type XHROpenArgs =
  * If a `Response` is returned, the fetch will be mocaked with the response.
  */
 export type FetchArgs = [requestInfo: RequestInfo | URL, requestInit?: RequestInit];
-export type OnBeforeFetchHook = (fetchArgs: FetchArgs) => FetchArgs | null | Response;
+/** Opaque per-invocation token shared across all fetch hooks for a single `fetch()` call. */
+export type FetchContext = object;
+export type OnBeforeFetchHook = (fetchArgs: FetchArgs, ctx: FetchContext) => FetchArgs | null | Response;
+/**
+ * Runs after all `onBeforeFetch` hooks pass and right before the underlying `fetch` executes.
+ * If a cleanup function is returned, it is guaranteed to run in `finally` once the fetch pipeline
+ * (`fetch`, `onFetchError`, `onResponse`) settles.
+ */
+export type OnFetchStartHook = (fetchArgs: FetchArgs, startedAt: number, ctx: FetchContext) => (() => void) | void;
+/**
+ * Runs when the underlying `fetch` rejects.
+ * Returning a non-null `Response` recovers the fetch, short-circuiting any remaining `onFetchError`
+ * hooks and skipping all `onResponse` hooks.
+ */
 export type OnFetchErrorHook = (
   error: unknown,
   fetchArgs: FetchArgs,
   $fetch: typeof fetch,
-  startedAt: number
+  startedAt: number,
+  ctx: FetchContext
 ) => Promise<Response | null> | Response | null;
+export type OnResponseHook = (
+  response: Response,
+  fetchArgs: FetchArgs,
+  $fetch: typeof fetch,
+  ctx: FetchContext
+) => Promise<Response> | Response;
 /**
  * If `null` is returned, the XMLHttpRequest will be nullified.
  */
@@ -70,13 +90,14 @@ export type OnXhrSendHook = (ctx: XhrSendContext) => XhrResponder | null;
 export interface MakeBilibiliGreatThanEverBeforeHook {
   addStyle(this: void, css: string): void,
   onBeforeFetch(this: void, cb: OnBeforeFetchHook): void,
+  onFetchStart(this: void, cb: OnFetchStartHook): void,
   onFetchError(this: void, cb: OnFetchErrorHook): void,
-  onResponse(this: void, cb: (response: Response, fetchArgs: FetchArgs, $fetch: typeof fetch) => Promise<Response> | Response): void,
+  onResponse(this: void, cb: OnResponseHook): void,
   onXhrOpen(this: void, cb: OnXhrOpenHook): void,
   onXhrResponse(this: void, cb: (method: string, url: string | URL, response: unknown, xhr: XMLHttpRequest) => unknown): void,
   onXhrSend(this: void, cb: OnXhrSendHook): void,
   onlyCallOnce(this: void, fn: () => void): void,
-  /** The page's original `fetch`, bypassing every `onBeforeFetch` / `onFetchError` / `onResponse` hook */
+  /** The page's original `fetch`, bypassing every `onBeforeFetch` / `onFetchStart` / `onFetchError` / `onResponse` hook */
   readonly nativeFetch: typeof fetch,
   /** The player request interceptor: media modules register their phases here */
   readonly player: typeof player
