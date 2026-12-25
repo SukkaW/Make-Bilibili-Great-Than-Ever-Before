@@ -104,6 +104,8 @@ const speeds = flru<Map<string, Speed>>(32);
 const exclusions = flru<Map<string, number>>(256);
 /** Last time bytes arrived from any host */
 let lastBytesAt = -Infinity;
+/** Media requests currently in flight across all interceptors */
+let inFlight = 0;
 
 export function estimate(hostname: string, file: MediaFile, bytes: number): HostEstimate {
   const own = speeds.get(file.videoKey)?.get(hostname);
@@ -132,7 +134,24 @@ export function typicalSpeed(file: MediaFile) {
 
 /** Bytes arrived from some host, or work resumed after idle: the network works as of now */
 export function noteBytes(now: number) {
-  lastBytesAt = now;
+  if (now > lastBytesAt) {
+    lastBytesAt = now;
+  }
+}
+
+/** A media request started: if nothing else was in flight, silence only counts from now on */
+export function beginFlight(now: number) {
+  if (inFlight === 0) {
+    noteBytes(now);
+  }
+  inFlight++;
+}
+
+/** A media request ended */
+export function endFlight() {
+  if (inFlight > 0) {
+    inFlight--;
+  }
 }
 
 export function isCoolingDown(hostname: string, now: number) {
@@ -173,14 +192,14 @@ export function recordSpeed(hostname: string, file: MediaFile, sample: { ttfb: n
  * @param alive another request to the host is delivering right now: a connection-level failure
  * is then one bad connection, and the host stays available for the retry
  */
-export function recordOutcome(address: Pick<MediaAddress, 'hostname' | 'href'>, file: MediaFile, outcome: MediaOutcome, now: number, alive: boolean) {
+export function recordOutcome(address: Pick<MediaAddress, 'hostname' | 'href'>, file: MediaFile | null, outcome: MediaOutcome, now: number, alive: boolean) {
   const { hostname } = address;
   const host = getOrCreate(hosts, hostname, () => ({ lastUsedAt: -Infinity, cooldownUntil: 0, failureStreak: 0 }));
   host.lastUsedAt = now;
   if (CONNECTION_FAILURES.has(outcome) && (alive || now - lastBytesAt > NETWORK_DOWN_MS)) return;
   switch (outcome) {
     case MediaOutcome.Ok:
-      lastBytesAt = now;
+      noteBytes(now);
       host.failureStreak = 0;
       break;
     case MediaOutcome.Truncated:
@@ -195,12 +214,16 @@ export function recordOutcome(address: Pick<MediaAddress, 'hostname' | 'href'>, 
     case MediaOutcome.Redirect:
     case MediaOutcome.Missing:
     case MediaOutcome.Integrity:
-      exclude(hostname, file, Infinity);
+      if (file !== null) {
+        exclude(hostname, file, Infinity);
+      }
       break;
     case MediaOutcome.Refused:
       // A host may refuse one signature of a file and take the others (bcache nodes refuse some
       // storages' `os`): a refusal in time is between this host and this signed address
-      exclude(address.href, file, now + 60 * 1000);
+      if (file !== null) {
+        exclude(address.href, file, now + 60 * 1000);
+      }
       break;
     case MediaOutcome.Throttled:
       cooldown(host, now, 2000 * (2 ** Math.min(host.failureStreak, 3)));

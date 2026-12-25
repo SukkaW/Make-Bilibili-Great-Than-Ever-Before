@@ -11,12 +11,12 @@
  * any module runs, and modules reach it through `hook.player`.
  */
 
+import { isAbortErrorLike } from 'foxts/abort-error';
 import { never } from 'foxts/guard';
 import { noop } from 'foxts/noop';
 import { logger } from '../../logger';
-import { getUrlFromRequest } from '../../utils/get-url-from-request';
 import type { ReadonlyURL } from '../../utils/readonly-url';
-import type { MakeBilibiliGreatThanEverBeforeHook, XhrResponder, XhrSendContext } from '../../types';
+import type { FetchArgs, FetchContext, MakeBilibiliGreatThanEverBeforeHook, XhrResponder, XhrSendContext } from '../../types';
 import { isAkamaiHost, isKnownNonVideoUrl, isP2PRedirect } from './cdn-classify';
 import { defaultCandidate, findCandidate, isCandidateUsable, mediaCandidates } from './candidates';
 import type { MediaCandidate } from './candidates';
@@ -63,7 +63,12 @@ let server: MediaServePhase | null = null;
 let bootstrapHook: MakeBilibiliGreatThanEverBeforeHook | null = null;
 let routeHooksInstalled = false;
 
-const MAX_REDIRECT_RETRIES = 4;
+const MAX_HOST_RETRIES = 4;
+
+interface MediaFetchMeta {
+  readonly address: MediaAddress,
+  readonly file: MediaFile | null
+}
 
 /** What media modules get as `hook.player` */
 export const player = {
@@ -127,9 +132,9 @@ function acceptableCandidates(file: MediaFile | null, requested: MediaAddress | 
 
 /**
  * @throws on an invalid URL
- * @returns the URL the browser should fetch instead, `null` to leave the request as it is
+ * @returns routing result with the resolved media address & file, or `null` if not a media request
  */
-function route(url: string | ReadonlyURL, via: string): string | null {
+function resolveRoute(url: string | ReadonlyURL, via: string): { routed: string | null, address: MediaAddress, file: MediaFile | null } | null {
   const href = typeof url === 'string' ? (url.startsWith('//') ? 'https:' + url : url) : url.href;
   const address = toMediaAddress(new URL(href));
   const file = findFile(address);
@@ -153,9 +158,17 @@ function route(url: string | ReadonlyURL, via: string): string | null {
   const chosen = keep ? requested : (defaultCandidate(candidates, file, now) ?? requested);
   if (chosen === null) {
     logger.warn('[player-interceptor] no acceptable URL for a media request, left as is', { via, url: href });
-    return null;
+    return { routed: null, address, file };
   }
-  return chosen.href === href ? null : chosen.href;
+  return { routed: chosen.href === href ? null : chosen.href, address: chosen, file };
+}
+
+/**
+ * @throws on an invalid URL
+ * @returns the URL the browser should fetch instead, `null` to leave the request as it is
+ */
+function route(url: string | ReadonlyURL, via: string): string | null {
+  return resolveRoute(url, via)?.routed ?? null;
 }
 
 function installRouteHooks(hook: MakeBilibiliGreatThanEverBeforeHook) {
@@ -163,6 +176,8 @@ function installRouteHooks(hook: MakeBilibiliGreatThanEverBeforeHook) {
     return;
   }
   routeHooksInstalled = true;
+
+  const mediaFetches = new WeakMap<FetchContext, MediaFetchMeta>();
 
   hook.onXhrOpen((xhrOpenArgs) => {
     const xhrUrl = xhrOpenArgs[1];
@@ -179,97 +194,119 @@ function installRouteHooks(hook: MakeBilibiliGreatThanEverBeforeHook) {
     return xhrOpenArgs;
   });
 
-  hook.onBeforeFetch((fetchArgs) => {
-    const input = fetchArgs[0];
-    if (typeof input === 'string' || 'href' in input) { // string | URL
+  hook.onBeforeFetch((fetchArgs, ctx) => {
+    const [input, init] = fetchArgs;
+    let resolved: { routed: string | null, address: MediaAddress, file: MediaFile | null } | null = null;
+    let req: Request | null = null;
+
+    if (typeof input === 'string' || (isObjectInput(input) && 'href' in input)) { // string | URL
       if (!isKnownNonVideoUrl(input)) {
-        fetchArgs[0] = route(input, 'fetch') ?? input;
+        resolved = resolveRoute(input, 'fetch');
+        if (resolved?.routed != null) {
+          fetchArgs[0] = resolved.routed;
+        }
       }
-    } else if ('url' in input) { // Request
+    } else if (isObjectInput(input) && 'url' in input) { // Request
+      req = input;
       if (!isKnownNonVideoUrl(input.url)) {
-        const routed = route(input.url, 'fetch');
-        if (routed !== null) {
-          fetchArgs[0] = new Request(routed, input);
+        resolved = resolveRoute(input.url, 'fetch');
+        if (resolved?.routed != null) {
+          fetchArgs[0] = new unsafeWindow.Request(resolved.routed, input);
         }
       }
     } else {
       never(input, 'fetchArgs[0]');
     }
 
+    if (resolved !== null && isRetryableMediaFetch(req, init)) {
+      mediaFetches.set(ctx, { address: resolved.address, file: resolved.file });
+    }
+
     return fetchArgs;
   });
 
-  hook.onResponse(async (response, fetchArgs, $fetch) => {
-    if (!response.redirected) {
+  hook.onFetchStart((_fetchArgs, startedAt, ctx) => {
+    if (!mediaFetches.has(ctx)) {
+      return;
+    }
+    hosts.beginFlight(startedAt);
+    return hosts.endFlight;
+  });
+
+  hook.onFetchError(async (error, fetchArgs, $fetch, startedAt, ctx) => {
+    const parsed = mediaFetches.get(ctx);
+    if (parsed === undefined) {
+      return null;
+    }
+
+    const signal = getFetchSignal(fetchArgs);
+    const now = performance.now();
+    const outcome = classifyFetchException(error, signal, now - startedAt);
+    if (outcome === null) {
+      return null;
+    }
+
+    const { address, file } = parsed;
+    hosts.recordOutcome(address, file, outcome, now, false);
+    logger.warn('[player-interceptor] fetch failed, retrying on another host', {
+      from: address.hostname,
+      outcome
+    });
+
+    return retryFetchCandidates(fetchArgs, $fetch, address, file, new Set([address.hostname]), signal);
+  });
+
+  hook.onResponse(async (response, fetchArgs, $fetch, ctx) => {
+    const parsed = mediaFetches.get(ctx);
+    if (parsed === undefined) {
       return response;
     }
 
-    const inputUrl = getUrlFromRequest(fetchArgs[0]);
-    if (!inputUrl || isKnownNonVideoUrl(inputUrl)) {
+    const { address, file } = parsed;
+    const redirectFailure = isP2PRedirect(response);
+    const httpOutcome = redirectFailure ? MediaOutcome.Redirect : classifyHttpFailure(response.status);
+    if (httpOutcome === null) {
+      if (response.ok) {
+        hosts.recordOutcome(address, file, MediaOutcome.Ok, performance.now(), false);
+      }
       return response;
     }
 
-    let address: MediaAddress;
-    try {
-      const href = inputUrl.startsWith('//') ? 'https:' + inputUrl : inputUrl;
-      address = toMediaAddress(new URL(href));
-    } catch {
-      return response;
+    const signal = getFetchSignal(fetchArgs);
+
+    if (redirectFailure) {
+      response.body?.cancel().catch(noop);
     }
 
-    const file = findFile(address);
-    if (file === null && address.class === 'unknown') {
-      return response;
+    hosts.recordOutcome(address, file, httpOutcome, performance.now(), false);
+    logger.warn(
+      redirectFailure
+        ? '[player-interceptor] P2P redirect detected in fetch, retrying on another host'
+        : '[player-interceptor] fetch HTTP error, retrying on another host',
+      redirectFailure
+        ? { from: address.hostname, to: response.type === 'opaqueredirect' ? 'opaqueredirect' : response.url }
+        : { from: address.hostname, status: response.status, outcome: httpOutcome }
+    );
+
+    const recovered = await retryFetchCandidates(fetchArgs, $fetch, address, file, new Set([address.hostname]), signal);
+    if (recovered !== null) {
+      if (!redirectFailure) {
+        response.body?.cancel().catch(noop);
+      }
+      return recovered;
     }
 
-    let currentResponse = response;
-    let currentAddress: Pick<MediaAddress, 'hostname' | 'href'> = address;
-    const tried = new Set<string>([address.hostname]);
-    let candidates: readonly MediaCandidate[] | null = null;
-
-    for (let attempt = 0; attempt < MAX_REDIRECT_RETRIES; attempt++) {
-      if (!isP2PRedirect(currentResponse)) {
-        return currentResponse;
+    if (signal?.aborted) {
+      if (!redirectFailure) {
+        response.body?.cancel().catch(noop);
       }
-
-      currentResponse.body?.cancel().catch(noop);
-      if (file !== null) {
-        hosts.recordOutcome(currentAddress, file, MediaOutcome.Redirect, performance.now(), false);
-      }
-      logger.warn('[player-interceptor] P2P redirect detected in fetch, retrying on another host', {
-        from: currentAddress.hostname,
-        to: currentResponse.url
-      });
-
-      candidates ??= acceptableCandidates(file, address);
-      const next = defaultCandidate(
-        candidates.filter(candidate => !tried.has(candidate.hostname)),
-        file,
-        performance.now()
-      );
-      if (next === null) {
-        break;
-      }
-
-      tried.add(next.hostname);
-      currentAddress = next;
-      const input = fetchArgs[0];
-      const nextInput: RequestInfo | URL = (typeof input === 'string' || 'href' in input)
-        ? next.href
-        : new Request(next.href, input);
-      // eslint-disable-next-line no-await-in-loop -- sequential redirect fallback
-      currentResponse = await $fetch(nextInput, fetchArgs[1]);
+      signal.throwIfAborted();
     }
 
-    if (isP2PRedirect(currentResponse)) {
-      currentResponse.body?.cancel().catch(noop);
-      if (file !== null) {
-        hosts.recordOutcome(currentAddress, file, MediaOutcome.Redirect, performance.now(), false);
-      }
+    if (redirectFailure) {
       throw new unsafeWindow.TypeError('Failed to fetch');
     }
-
-    return currentResponse;
+    return response;
   });
 
   // Patch new Native Player
@@ -356,120 +393,297 @@ function toMediaXhrRequest(ctx: XhrSendContext): MediaXhrRequest | null {
 /**
  * Default synthetic XHR responder when a policy phase is active and no serve phase took over:
  * fetches the requested media URL over `nativeFetch`, transparently retrying on another candidate
- * if a host redirects to a P2P / PCDN domain before exposing headers to the player.
+ * on P2P / PCDN redirects, network/CORS failures, or retryable HTTP errors before exposing headers
+ * to the player.
  */
 function serveDirect(request: MediaXhrRequest, initial: MediaCandidate, nativeFetch: typeof fetch): XhrResponder {
   return (sink) => {
     void (async () => {
-      const headers = new Headers();
-      for (let i = 0, len = request.ctx.headers.length; i < len; i++) {
-        const [name, value] = request.ctx.headers[i];
-        headers.append(name, value);
-      }
-
-      const tried = new Set<string>();
-      let current: MediaCandidate | null = initial;
-      let response: Response | null = null;
-
-      for (let attempt = 0; current !== null && attempt <= MAX_REDIRECT_RETRIES; attempt++) {
-        if (!sink.inFlight) {
-          return;
-        }
-        tried.add(current.hostname);
-        let res: Response;
-        try {
-          // eslint-disable-next-line no-await-in-loop -- sequential redirect fallback
-          res = await nativeFetch(current.href, {
-            method: 'GET',
-            headers,
-            mode: 'cors',
-            credentials: 'same-origin',
-            cache: 'default',
-            redirect: isAkamaiHost(current.hostname) ? 'follow' : 'manual',
-            referrerPolicy: 'strict-origin-when-cross-origin',
-            signal: sink.signal
-          });
-        } catch {
-          sink.error();
-          return;
+      hosts.beginFlight(performance.now());
+      let lastErrorResponse: Response | null = null;
+      try {
+        const headers = new Headers();
+        for (let i = 0, len = request.ctx.headers.length; i < len; i++) {
+          const [name, value] = request.ctx.headers[i];
+          headers.append(name, value);
         }
 
-        if (!isP2PRedirect(res)) {
+        const tried = new Set<string>();
+        let current: MediaCandidate | null = initial;
+        let winningCandidate: MediaCandidate | null = null;
+        let response: Response | null = null;
+
+        for (let attempt = 0; current !== null && attempt <= MAX_HOST_RETRIES; attempt++) {
+          if (!sink.inFlight) {
+            lastErrorResponse?.body?.cancel().catch(noop);
+            lastErrorResponse = null;
+            return;
+          }
+          tried.add(current.hostname);
+          const attemptStart = performance.now();
+          let res: Response;
+          try {
+            // eslint-disable-next-line no-await-in-loop -- sequential fallback
+            res = await nativeFetch(current.href, {
+              method: 'GET',
+              headers,
+              mode: 'cors',
+              credentials: 'same-origin',
+              cache: 'default',
+              redirect: isAkamaiHost(current.hostname) ? 'follow' : 'manual',
+              referrerPolicy: 'strict-origin-when-cross-origin',
+              signal: sink.signal
+            });
+          } catch (e) {
+            const outcome = classifyFetchException(e, sink.signal, performance.now() - attemptStart);
+            if (outcome === null) {
+              lastErrorResponse?.body?.cancel().catch(noop);
+              lastErrorResponse = null;
+              sink.error();
+              return;
+            }
+            hosts.recordOutcome(current, request.file, outcome, performance.now(), false);
+            logger.warn('[player-interceptor] XHR fetch failed, retrying on another host', {
+              from: current.hostname,
+              outcome
+            });
+            current = attempt < MAX_HOST_RETRIES ? nextCandidate(request.candidates, tried, request.file) : null;
+            continue;
+          }
+
+          const redirectFailure = isP2PRedirect(res);
+          const noRangeFailure = !redirectFailure && request.range !== null && res.status === 200;
+          const httpOutcome = redirectFailure
+            ? MediaOutcome.Redirect
+            : (noRangeFailure ? MediaOutcome.NoRange : classifyHttpFailure(res.status));
+          if (httpOutcome !== null) {
+            if (redirectFailure || noRangeFailure) {
+              res.body?.cancel().catch(noop);
+            } else {
+              lastErrorResponse?.body?.cancel().catch(noop);
+              lastErrorResponse = res;
+            }
+            hosts.recordOutcome(current, request.file, httpOutcome, performance.now(), false);
+            logger.warn(
+              redirectFailure
+                ? '[player-interceptor] P2P redirect detected in XHR, retrying on another host'
+                : '[player-interceptor] XHR HTTP error, retrying on another host',
+              redirectFailure
+                ? { from: current.hostname, to: res.type === 'opaqueredirect' ? 'opaqueredirect' : res.url }
+                : { from: current.hostname, status: res.status, outcome: httpOutcome }
+            );
+            current = attempt < MAX_HOST_RETRIES ? nextCandidate(request.candidates, tried, request.file) : null;
+            continue;
+          }
+
+          lastErrorResponse?.body?.cancel().catch(noop);
+          lastErrorResponse = null;
+          if (res.ok) {
+            hosts.noteBytes(performance.now());
+          }
+          winningCandidate = current;
           response = res;
           break;
         }
 
-        res.body?.cancel().catch(noop);
-        if (request.file !== null) {
-          hosts.recordOutcome(current, request.file, MediaOutcome.Redirect, performance.now(), false);
-        }
-        logger.warn('[player-interceptor] P2P redirect detected in XHR, retrying on another host', {
-          from: current.hostname,
-          to: res.type === 'opaqueredirect' ? 'opaqueredirect' : res.url
-        });
-        current = defaultCandidate(
-          request.candidates.filter(candidate => !tried.has(candidate.hostname)),
-          request.file,
-          performance.now()
-        );
-      }
-
-      if (response === null) {
-        sink.error();
-        return;
-      }
-
-      const responseHeaders: Array<[string, string]> = [];
-      response.headers.forEach((value, name) => {
-        responseHeaders.push([name, value]);
-      });
-      sink.headersReceived(response.status, responseHeaders, response.statusText);
-      if (!sink.inFlight) {
-        response.body?.cancel().catch(noop);
-        return;
-      }
-
-      if (!response.body) {
-        sink.done(new unsafeWindow.ArrayBuffer(0));
-        return;
-      }
-
-      const rawLength = response.headers.get('content-length');
-      const parsedLength = rawLength === null || rawLength.trim() === '' ? Number.NaN : Number(rawLength);
-      const knownTotal = Number.isSafeInteger(parsedLength) && parsedLength >= 0 ? parsedLength : null;
-      const chunks: Uint8Array[] = [];
-      let loaded = 0;
-      const reader = response.body.getReader();
-      try {
-        for (;;) {
-          // eslint-disable-next-line no-await-in-loop -- stream reading
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
+        if (response === null) {
+          if (lastErrorResponse === null) {
+            sink.error();
+            return;
           }
-          chunks.push(value);
-          loaded += value.byteLength;
-          sink.progress(loaded, knownTotal === null ? loaded : Math.max(knownTotal, loaded));
+          if (sink.signal.aborted || !sink.inFlight) {
+            lastErrorResponse.body?.cancel().catch(noop);
+            lastErrorResponse = null;
+            return;
+          }
+          response = lastErrorResponse;
+          lastErrorResponse = null;
         }
-      } catch {
-        sink.error();
-        return;
+
+        const responseHeaders: Array<[string, string]> = [];
+        response.headers.forEach((value, name) => {
+          responseHeaders.push([name, value]);
+        });
+        sink.headersReceived(response.status, responseHeaders, response.statusText);
+        if (!sink.inFlight) {
+          response.body?.cancel().catch(noop);
+          return;
+        }
+
+        if (!response.body) {
+          if (winningCandidate !== null && response.ok) {
+            hosts.recordOutcome(winningCandidate, request.file, MediaOutcome.Ok, performance.now(), false);
+          }
+          sink.done(new unsafeWindow.ArrayBuffer(0));
+          return;
+        }
+
+        const rawLength = response.headers.get('content-length');
+        const parsedLength = rawLength === null || rawLength.trim() === '' ? Number.NaN : Number(rawLength);
+        const knownTotal = Number.isSafeInteger(parsedLength) && parsedLength >= 0 ? parsedLength : null;
+        const chunks: Uint8Array[] = [];
+        let loaded = 0;
+        const reader = response.body.getReader();
+        try {
+          for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- stream reading
+            const { done, value } = await reader.read();
+            if (done) {
+              break;
+            }
+            hosts.noteBytes(performance.now());
+            chunks.push(value);
+            loaded += value.byteLength;
+            sink.progress(loaded, knownTotal === null ? loaded : Math.max(knownTotal, loaded));
+          }
+        } catch (e) {
+          if (winningCandidate !== null && !sink.signal.aborted && !isAbortErrorLike(e)) {
+            hosts.recordOutcome(
+              winningCandidate,
+              request.file,
+              loaded > 0 ? MediaOutcome.Reset : MediaOutcome.Truncated,
+              performance.now(),
+              false
+            );
+          }
+          sink.error();
+          return;
+        } finally {
+          reader.releaseLock();
+        }
+
+        if (sink.ended) {
+          return;
+        }
+
+        if (winningCandidate !== null && response.ok) {
+          hosts.recordOutcome(winningCandidate, request.file, MediaOutcome.Ok, performance.now(), false);
+        }
+
+        const buffer = new unsafeWindow.ArrayBuffer(loaded);
+        const bytes = new unsafeWindow.Uint8Array(buffer);
+        let offset = 0;
+        for (let i = 0, len = chunks.length; i < len; i++) {
+          bytes.set(chunks[i], offset);
+          offset += chunks[i].byteLength;
+        }
+        sink.done(buffer);
       } finally {
-        reader.releaseLock();
+        lastErrorResponse?.body?.cancel().catch(noop);
+        hosts.endFlight();
       }
-
-      if (sink.ended) {
-        return;
-      }
-
-      const buffer = new unsafeWindow.ArrayBuffer(loaded);
-      const bytes = new unsafeWindow.Uint8Array(buffer);
-      let offset = 0;
-      for (let i = 0, len = chunks.length; i < len; i++) {
-        bytes.set(chunks[i], offset);
-        offset += chunks[i].byteLength;
-      }
-      sink.done(buffer);
     })();
   };
+}
+
+function isRetryableMediaFetch(req: Request | null, init: RequestInit | undefined): boolean {
+  const method = init?.method ?? req?.method ?? 'GET';
+  if (method.toUpperCase() !== 'GET') {
+    return false;
+  }
+  return init?.body == null && (req === null || (req.body === null && !req.bodyUsed));
+}
+
+function isObjectInput(input: unknown): input is Request | URL {
+  return input !== null && typeof input === 'object';
+}
+
+function getFetchSignal(fetchArgs: FetchArgs): AbortSignal | null | undefined {
+  const [input, init] = fetchArgs;
+  return init?.signal ?? (isObjectInput(input) && 'signal' in input ? input.signal : undefined);
+}
+
+function classifyFetchException(error: unknown, signal: AbortSignal | null | undefined, elapsedMs: number): MediaOutcome | null {
+  if (signal?.aborted || isAbortErrorLike(error)) {
+    return null;
+  }
+  return elapsedMs < 150 ? MediaOutcome.ConnectFail : MediaOutcome.Network;
+}
+
+function classifyHttpFailure(status: number): MediaOutcome | null {
+  if (status >= 200 && status < 300) return null;
+  if (status === 401 || status === 403) return MediaOutcome.Refused;
+  if (status === 404 || status === 410) return MediaOutcome.Missing;
+  if (status === 408) return MediaOutcome.Network;
+  if (status === 412 || status === 429 || status === 503) return MediaOutcome.Throttled;
+  if (status >= 500) return MediaOutcome.ServerError;
+  return null;
+}
+
+function nextCandidate(candidates: readonly MediaCandidate[], tried: ReadonlySet<string>, file: MediaFile | null) {
+  const now = performance.now();
+  return defaultCandidate(
+    candidates.filter(candidate => !tried.has(candidate.hostname) && !hosts.isCoolingDown(candidate.hostname, now)),
+    file,
+    now
+  );
+}
+
+async function retryFetchCandidates(
+  fetchArgs: FetchArgs,
+  $fetch: typeof fetch,
+  initialAddress: MediaAddress,
+  file: MediaFile | null,
+  tried: Set<string>,
+  signal: AbortSignal | null | undefined
+): Promise<Response | null> {
+  const candidates = acceptableCandidates(file, initialAddress);
+
+  for (let attempt = 0; attempt < MAX_HOST_RETRIES; attempt++) {
+    if (signal?.aborted) {
+      return null;
+    }
+
+    const next = nextCandidate(candidates, tried, file);
+    if (next === null) {
+      return null;
+    }
+
+    tried.add(next.hostname);
+    const input = fetchArgs[0];
+    const nextInput: RequestInfo | URL = (typeof input === 'string' || (isObjectInput(input) && 'href' in input))
+      ? next.href
+      : new unsafeWindow.Request(next.href, input);
+    const attemptStart = performance.now();
+
+    let res: Response;
+    try {
+      // eslint-disable-next-line no-await-in-loop -- sequential fallback
+      res = await $fetch(nextInput, fetchArgs[1]);
+    } catch (e) {
+      const outcome = classifyFetchException(e, signal, performance.now() - attemptStart);
+      if (outcome === null) {
+        return null;
+      }
+      hosts.recordOutcome(next, file, outcome, performance.now(), false);
+      logger.warn('[player-interceptor] fetch retry failed, trying another host', {
+        from: next.hostname,
+        outcome
+      });
+      continue;
+    }
+
+    const redirectFailure = isP2PRedirect(res);
+    const httpOutcome = redirectFailure ? MediaOutcome.Redirect : classifyHttpFailure(res.status);
+    if (httpOutcome !== null) {
+      res.body?.cancel().catch(noop);
+      hosts.recordOutcome(next, file, httpOutcome, performance.now(), false);
+      logger.warn(
+        redirectFailure
+          ? '[player-interceptor] P2P redirect detected in fetch retry, trying another host'
+          : '[player-interceptor] fetch retry HTTP error, trying another host',
+        redirectFailure
+          ? { from: next.hostname, to: res.type === 'opaqueredirect' ? 'opaqueredirect' : res.url }
+          : { from: next.hostname, status: res.status, outcome: httpOutcome }
+      );
+      continue;
+    }
+
+    if (res.ok) {
+      hosts.recordOutcome(next, file, MediaOutcome.Ok, performance.now(), false);
+    }
+    return res;
+  }
+
+  return null;
 }
