@@ -12,7 +12,7 @@ import removeBlackBackdropFilter from './modules/remove-black-backdrop-filter';
 import removeUselessUrlParams from './modules/remove-useless-url-params';
 import threadRipper from './modules/thread-ripper';
 import useSystemFonts from './modules/use-system-fonts';
-import type { FetchArgs, MakeBilibiliGreatThanEverBeforeHook, MakeBilibiliGreatThanEverBeforeModule, OnBeforeFetchHook } from './types';
+import type { FetchArgs, MakeBilibiliGreatThanEverBeforeHook, MakeBilibiliGreatThanEverBeforeModule, OnBeforeFetchHook, OnFetchHook } from './types';
 import disableAV1 from './modules/disable-av1';
 import defuseStorage from './modules/defuse-storage';
 import forceEnable4K from './modules/force-enable-4k';
@@ -52,6 +52,7 @@ declare global {
 
   const styles: string[] = [];
   const onBeforeFetchHooks = new Set<OnBeforeFetchHook>();
+  const onFetchHooks = new Set<OnFetchHook>();
   const onResponseHooks = new Set<(response: Response, finalFetchArgs: FetchArgs, $fetch: typeof fetch) => Response | Promise<Response>>();
 
   /** Captured before fetch gets overridden below */
@@ -72,6 +73,9 @@ declare global {
     },
     onBeforeFetch(cb) {
       onBeforeFetchHooks.add(cb);
+    },
+    onFetch(cb) {
+      onFetchHooks.add(cb);
     },
     onResponse(cb) {
       onResponseHooks.add(cb);
@@ -165,6 +169,7 @@ declare global {
   document.adoptedStyleSheets.push(sheet);
   // Override fetch
   (($fetch) => {
+    const boundFetch: typeof fetch = $fetch.bind(unsafeWindow);
     unsafeWindow.fetch = async function (...$fetchArgs) {
       /** Each hook gets the arguments the previous one returned */
       let fetchArgs: typeof $fetchArgs = $fetchArgs;
@@ -194,10 +199,22 @@ declare global {
         return mockResponse ?? new Response();
       }
 
+      for (const onFetch of onFetchHooks) {
+        let taken: Promise<Response> | null = null;
+        try {
+          taken = onFetch(fetchArgs, boundFetch);
+        } catch (e) {
+          logger.error('Failed to run onFetch hook', e, { fetchArgs });
+        }
+        if (taken !== null) {
+          return taken;
+        }
+      }
+
       let response = await Reflect.apply($fetch, this, fetchArgs);
       for (const onResponse of onResponseHooks) {
         // eslint-disable-next-line no-await-in-loop -- hook
-        response = await onResponse(response, fetchArgs, $fetch);
+        response = await onResponse(response, fetchArgs, boundFetch);
       }
       return response;
     };

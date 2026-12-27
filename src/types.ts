@@ -35,6 +35,11 @@ export type XHROpenArgs =
 export type FetchArgs = [requestInfo: RequestInfo | URL, requestInit?: RequestInit];
 export type OnBeforeFetchHook = (fetchArgs: FetchArgs) => FetchArgs | null | Response;
 /**
+ * Return a `Promise<Response>` to take over the fetch, or `null` to let the browser send it.
+ * Runs after all `onBeforeFetch` hooks pass; returning a promise skips `onResponse` hooks.
+ */
+export type OnFetchHook = (fetchArgs: FetchArgs, $fetch: typeof fetch) => Promise<Response> | null;
+/**
  * If `null` is returned, the XMLHttpRequest will be nullified.
  */
 export type OnXhrOpenHook = (xhrOpenArgs: XHROpenArgs, xhr: XMLHttpRequest) => XHROpenArgs | null;
@@ -64,12 +69,13 @@ export type OnXhrSendHook = (ctx: XhrSendContext) => XhrResponder | null;
 export interface MakeBilibiliGreatThanEverBeforeHook {
   addStyle(this: void, css: string): void,
   onBeforeFetch(this: void, cb: OnBeforeFetchHook): void,
+  onFetch(this: void, cb: OnFetchHook): void,
   onResponse(this: void, cb: (response: Response, fetchArgs: FetchArgs, $fetch: typeof fetch) => Promise<Response> | Response): void,
   onXhrOpen(this: void, cb: OnXhrOpenHook): void,
   onXhrResponse(this: void, cb: (method: string, url: string | URL, response: unknown, xhr: XMLHttpRequest) => unknown): void,
   onXhrSend(this: void, cb: OnXhrSendHook): void,
   onlyCallOnce(this: void, fn: () => void): void,
-  /** The page's original `fetch`, bypassing every `onBeforeFetch` / `onResponse` hook */
+  /** The page's original `fetch`, bypassing every `onBeforeFetch` / `onFetch` / `onResponse` hook */
   readonly nativeFetch: typeof fetch,
   /** The player request interceptor: media modules register their phases here */
   readonly player: typeof player

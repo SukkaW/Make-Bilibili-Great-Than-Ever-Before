@@ -11,7 +11,7 @@
  * any module runs, and modules reach it through `hook.player`.
  */
 
-import { never } from 'foxts/guard';
+import { isAbortErrorLike } from 'foxts/abort-error';
 import { noop } from 'foxts/noop';
 import { logger } from '../../logger';
 import { getUrlFromRequest } from '../../utils/get-url-from-request';
@@ -63,7 +63,7 @@ let server: MediaServePhase | null = null;
 let bootstrapHook: MakeBilibiliGreatThanEverBeforeHook | null = null;
 let routeHooksInstalled = false;
 
-const MAX_REDIRECT_RETRIES = 4;
+const MAX_HOST_RETRIES = 4;
 
 /** What media modules get as `hook.player` */
 export const player = {
@@ -127,9 +127,9 @@ function acceptableCandidates(file: MediaFile | null, requested: MediaAddress | 
 
 /**
  * @throws on an invalid URL
- * @returns the URL the browser should fetch instead, `null` to leave the request as it is
+ * @returns the resolved candidates and chosen target, or `null` if not a media request or no candidate is acceptable
  */
-function route(url: string | ReadonlyURL, via: string): string | null {
+function resolveRoute(url: string | ReadonlyURL, via: string) {
   const href = typeof url === 'string' ? (url.startsWith('//') ? 'https:' + url : url) : url.href;
   const address = toMediaAddress(new URL(href));
   const file = findFile(address);
@@ -155,7 +155,16 @@ function route(url: string | ReadonlyURL, via: string): string | null {
     logger.warn('[player-interceptor] no acceptable URL for a media request, left as is', { via, url: href });
     return null;
   }
-  return chosen.href === href ? null : chosen.href;
+  return { href, chosen, candidates, file };
+}
+
+/**
+ * @throws on an invalid URL
+ * @returns the URL the browser should fetch instead, `null` to leave the request as it is
+ */
+function route(url: string | ReadonlyURL, via: string): string | null {
+  const resolved = resolveRoute(url, via);
+  return resolved === null || resolved.chosen.href === resolved.href ? null : resolved.chosen.href;
 }
 
 function installRouteHooks(hook: MakeBilibiliGreatThanEverBeforeHook) {
@@ -179,97 +188,48 @@ function installRouteHooks(hook: MakeBilibiliGreatThanEverBeforeHook) {
     return xhrOpenArgs;
   });
 
-  hook.onBeforeFetch((fetchArgs) => {
-    const input = fetchArgs[0];
-    if (typeof input === 'string' || 'href' in input) { // string | URL
-      if (!isKnownNonVideoUrl(input)) {
-        fetchArgs[0] = route(input, 'fetch') ?? input;
-      }
-    } else if ('url' in input) { // Request
-      if (!isKnownNonVideoUrl(input.url)) {
-        const routed = route(input.url, 'fetch');
-        if (routed !== null) {
-          fetchArgs[0] = new Request(routed, input);
-        }
-      }
-    } else {
-      never(input, 'fetchArgs[0]');
+  hook.onFetch((fetchArgs, $fetch) => {
+    const [input, init] = fetchArgs;
+    const url = getUrlFromRequest(input);
+    if (!url || isKnownNonVideoUrl(url)) {
+      return null;
     }
 
-    return fetchArgs;
-  });
-
-  hook.onResponse(async (response, fetchArgs, $fetch) => {
-    if (!response.redirected) {
-      return response;
-    }
-
-    const inputUrl = getUrlFromRequest(fetchArgs[0]);
-    if (!inputUrl || isKnownNonVideoUrl(inputUrl)) {
-      return response;
-    }
-
-    let address: MediaAddress;
+    let resolved: ReturnType<typeof resolveRoute>;
     try {
-      const href = inputUrl.startsWith('//') ? 'https:' + inputUrl : inputUrl;
-      address = toMediaAddress(new URL(href));
+      resolved = resolveRoute(url, 'fetch');
     } catch {
-      return response;
+      return null;
+    }
+    if (resolved === null) {
+      return null;
     }
 
-    const file = findFile(address);
-    if (file === null && address.class === 'unknown') {
-      return response;
+    const req = typeof input === 'object' && 'url' in input ? input : null;
+    const method = (init?.method ?? req?.method ?? 'GET').toUpperCase();
+    if (method !== 'GET' || init?.body != null || (req !== null && (req.body !== null || req.bodyUsed))) {
+      if (resolved.chosen.href !== resolved.href) {
+        fetchArgs[0] = req ? new unsafeWindow.Request(resolved.chosen.href, req) : resolved.chosen.href;
+      }
+      return null;
     }
 
-    let currentResponse = response;
-    let currentAddress: Pick<MediaAddress, 'hostname' | 'href'> = address;
-    const tried = new Set<string>([address.hostname]);
-    let candidates: readonly MediaCandidate[] | null = null;
-
-    for (let attempt = 0; attempt < MAX_REDIRECT_RETRIES; attempt++) {
-      if (!isP2PRedirect(currentResponse)) {
-        return currentResponse;
-      }
-
-      currentResponse.body?.cancel().catch(noop);
-      if (file !== null) {
-        hosts.recordOutcome(currentAddress, file, MediaOutcome.Redirect, performance.now(), false);
-      }
-      logger.warn('[player-interceptor] P2P redirect detected in fetch, retrying on another host', {
-        from: currentAddress.hostname,
-        to: currentResponse.url
-      });
-
-      candidates ??= acceptableCandidates(file, address);
-      const next = defaultCandidate(
-        candidates.filter(candidate => !tried.has(candidate.hostname)),
-        file,
-        performance.now()
+    const signal = init?.signal === undefined ? req?.signal : init.signal;
+    return (async () => {
+      const { response, candidate } = await fetchMedia(
+        resolved.candidates,
+        resolved.file,
+        resolved.chosen,
+        target => $fetch(req ? (target.href === req.url ? req : new unsafeWindow.Request(target.href, req)) : target.href, init),
+        signal,
+        false,
+        'fetch'
       );
-      if (next === null) {
-        break;
+      if (candidate !== null && response.ok) {
+        hosts.recordOutcome(candidate, resolved.file, MediaOutcome.Ok, performance.now(), false);
       }
-
-      tried.add(next.hostname);
-      currentAddress = next;
-      const input = fetchArgs[0];
-      const nextInput: RequestInfo | URL = (typeof input === 'string' || 'href' in input)
-        ? next.href
-        : new Request(next.href, input);
-      // eslint-disable-next-line no-await-in-loop -- sequential redirect fallback
-      currentResponse = await $fetch(nextInput, fetchArgs[1]);
-    }
-
-    if (isP2PRedirect(currentResponse)) {
-      currentResponse.body?.cancel().catch(noop);
-      if (file !== null) {
-        hosts.recordOutcome(currentAddress, file, MediaOutcome.Redirect, performance.now(), false);
-      }
-      throw new unsafeWindow.TypeError('Failed to fetch');
-    }
-
-    return currentResponse;
+      return response;
+    })();
   });
 
   // Patch new Native Player
@@ -356,120 +316,237 @@ function toMediaXhrRequest(ctx: XhrSendContext): MediaXhrRequest | null {
 /**
  * Default synthetic XHR responder when a policy phase is active and no serve phase took over:
  * fetches the requested media URL over `nativeFetch`, transparently retrying on another candidate
- * if a host redirects to a P2P / PCDN domain before exposing headers to the player.
+ * on P2P / PCDN redirects, network/CORS failures, or retryable HTTP errors before exposing headers
+ * to the player.
  */
 function serveDirect(request: MediaXhrRequest, initial: MediaCandidate, nativeFetch: typeof fetch): XhrResponder {
   return (sink) => {
     void (async () => {
-      const headers = new Headers();
-      for (let i = 0, len = request.ctx.headers.length; i < len; i++) {
-        const [name, value] = request.ctx.headers[i];
-        headers.append(name, value);
-      }
-
-      const tried = new Set<string>();
-      let current: MediaCandidate | null = initial;
-      let response: Response | null = null;
-
-      for (let attempt = 0; current !== null && attempt <= MAX_REDIRECT_RETRIES; attempt++) {
-        if (!sink.inFlight) {
-          return;
+      hosts.beginFlight(performance.now());
+      try {
+        const headers = new Headers();
+        for (let i = 0, len = request.ctx.headers.length; i < len; i++) {
+          const [name, value] = request.ctx.headers[i];
+          headers.append(name, value);
         }
-        tried.add(current.hostname);
-        let res: Response;
+
+        let response: Response;
+        let winningCandidate: MediaCandidate | null;
         try {
-          // eslint-disable-next-line no-await-in-loop -- sequential redirect fallback
-          res = await nativeFetch(current.href, {
-            method: 'GET',
-            headers,
-            mode: 'cors',
-            credentials: 'same-origin',
-            cache: 'default',
-            redirect: isAkamaiHost(current.hostname) ? 'follow' : 'manual',
-            referrerPolicy: 'strict-origin-when-cross-origin',
-            signal: sink.signal
-          });
+          ({ response, candidate: winningCandidate } = await fetchMedia(
+            request.candidates,
+            request.file,
+            initial,
+            target => nativeFetch(target.href, {
+              method: 'GET',
+              headers,
+              mode: 'cors',
+              credentials: 'same-origin',
+              cache: 'default',
+              redirect: isAkamaiHost(target.hostname) ? 'follow' : 'manual',
+              referrerPolicy: 'strict-origin-when-cross-origin',
+              signal: sink.signal
+            }),
+            sink.signal,
+            request.range !== null,
+            'XHR'
+          ));
         } catch {
           sink.error();
           return;
         }
 
-        if (!isP2PRedirect(res)) {
-          response = res;
-          break;
-        }
-
-        res.body?.cancel().catch(noop);
-        if (request.file !== null) {
-          hosts.recordOutcome(current, request.file, MediaOutcome.Redirect, performance.now(), false);
-        }
-        logger.warn('[player-interceptor] P2P redirect detected in XHR, retrying on another host', {
-          from: current.hostname,
-          to: res.type === 'opaqueredirect' ? 'opaqueredirect' : res.url
+        const responseHeaders: Array<[string, string]> = [];
+        response.headers.forEach((value, name) => {
+          responseHeaders.push([name, value]);
         });
-        current = defaultCandidate(
-          request.candidates.filter(candidate => !tried.has(candidate.hostname)),
-          request.file,
-          performance.now()
-        );
-      }
-
-      if (response === null) {
-        sink.error();
-        return;
-      }
-
-      const responseHeaders: Array<[string, string]> = [];
-      response.headers.forEach((value, name) => {
-        responseHeaders.push([name, value]);
-      });
-      sink.headersReceived(response.status, responseHeaders, response.statusText);
-      if (!sink.inFlight) {
-        response.body?.cancel().catch(noop);
-        return;
-      }
-
-      if (!response.body) {
-        sink.done(new unsafeWindow.ArrayBuffer(0));
-        return;
-      }
-
-      const rawLength = response.headers.get('content-length');
-      const parsedLength = rawLength === null || rawLength.trim() === '' ? Number.NaN : Number(rawLength);
-      const knownTotal = Number.isSafeInteger(parsedLength) && parsedLength >= 0 ? parsedLength : null;
-      const chunks: Uint8Array[] = [];
-      let loaded = 0;
-      const reader = response.body.getReader();
-      try {
-        for (;;) {
-          // eslint-disable-next-line no-await-in-loop -- stream reading
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
-          }
-          chunks.push(value);
-          loaded += value.byteLength;
-          sink.progress(loaded, knownTotal === null ? loaded : Math.max(knownTotal, loaded));
+        sink.headersReceived(response.status, responseHeaders, response.statusText);
+        if (!sink.inFlight) {
+          response.body?.cancel().catch(noop);
+          return;
         }
-      } catch {
-        sink.error();
-        return;
+
+        if (!response.body) {
+          if (winningCandidate !== null && response.ok) {
+            hosts.recordOutcome(winningCandidate, request.file, MediaOutcome.Ok, performance.now(), false);
+          }
+          sink.done(new unsafeWindow.ArrayBuffer(0));
+          return;
+        }
+
+        const rawLength = response.headers.get('content-length');
+        const parsedLength = rawLength === null || rawLength.trim() === '' ? Number.NaN : Number(rawLength);
+        const knownTotal = Number.isSafeInteger(parsedLength) && parsedLength >= 0 ? parsedLength : null;
+        const chunks: Uint8Array[] = [];
+        let loaded = 0;
+        const reader = response.body.getReader();
+        try {
+          for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- stream reading
+            const { done, value } = await reader.read();
+            if (done) {
+              break;
+            }
+            hosts.noteBytes(performance.now());
+            chunks.push(value);
+            loaded += value.byteLength;
+            sink.progress(loaded, knownTotal === null ? loaded : Math.max(knownTotal, loaded));
+          }
+        } catch (e) {
+          if (winningCandidate !== null && !sink.signal.aborted && !isAbortErrorLike(e)) {
+            hosts.recordOutcome(
+              winningCandidate,
+              request.file,
+              loaded > 0 ? MediaOutcome.Reset : MediaOutcome.Truncated,
+              performance.now(),
+              false
+            );
+          }
+          sink.error();
+          return;
+        } finally {
+          reader.releaseLock();
+        }
+
+        if (sink.ended) {
+          return;
+        }
+
+        if (winningCandidate !== null && response.ok) {
+          hosts.recordOutcome(winningCandidate, request.file, MediaOutcome.Ok, performance.now(), false);
+        }
+
+        const buffer = new unsafeWindow.ArrayBuffer(loaded);
+        const bytes = new unsafeWindow.Uint8Array(buffer);
+        let offset = 0;
+        for (let i = 0, len = chunks.length; i < len; i++) {
+          bytes.set(chunks[i], offset);
+          offset += chunks[i].byteLength;
+        }
+        sink.done(buffer);
       } finally {
-        reader.releaseLock();
+        hosts.endFlight();
       }
-
-      if (sink.ended) {
-        return;
-      }
-
-      const buffer = new unsafeWindow.ArrayBuffer(loaded);
-      const bytes = new unsafeWindow.Uint8Array(buffer);
-      let offset = 0;
-      for (let i = 0, len = chunks.length; i < len; i++) {
-        bytes.set(chunks[i], offset);
-        offset += chunks[i].byteLength;
-      }
-      sink.done(buffer);
     })();
   };
+}
+
+async function fetchMedia(
+  candidates: readonly MediaCandidate[],
+  file: MediaFile | null,
+  initial: MediaCandidate,
+  send: (candidate: MediaCandidate) => Promise<Response>,
+  signal: AbortSignal | null | undefined,
+  noRangeOn200: boolean,
+  via: string
+): Promise<{ response: Response, candidate: MediaCandidate | null }> {
+  hosts.beginFlight(performance.now());
+  let lastErrorResponse: Response | null = null;
+  let deferredFailures: Array<[MediaCandidate, MediaOutcome]> | null = null;
+  try {
+    const tried = new Set<string>();
+    let current: MediaCandidate | null = initial;
+
+    for (let attempt = 0; current !== null && attempt <= MAX_HOST_RETRIES; attempt++) {
+      if (signal?.aborted) {
+        signal.throwIfAborted();
+      }
+      tried.add(current.hostname);
+      const attemptStart = performance.now();
+      let res: Response;
+      try {
+        // eslint-disable-next-line no-await-in-loop -- sequential fallback
+        res = await send(current);
+      } catch (e) {
+        if (signal?.aborted || isAbortErrorLike(e)) {
+          throw e;
+        }
+        const now = performance.now();
+        const outcome = now - attemptStart < 150 ? MediaOutcome.ConnectFail : MediaOutcome.Network;
+        hosts.recordOutcome(current, file, outcome, now, false);
+        if (!hosts.isCoolingDown(current.hostname, now)) {
+          (deferredFailures ??= []).push([current, outcome]);
+        }
+        const next = attempt < MAX_HOST_RETRIES ? nextCandidate(candidates, tried, file) : null;
+        if (next === null) {
+          if (lastErrorResponse !== null) {
+            break;
+          }
+          throw e;
+        }
+        logger.warn(`[player-interceptor] ${via} failed, retrying on another host`, { from: current.hostname, outcome });
+        current = next;
+        continue;
+      }
+
+      const now = performance.now();
+      hosts.noteBytes(now);
+      if (deferredFailures !== null) {
+        for (let i = 0, len = deferredFailures.length; i < len; i++) {
+          hosts.recordOutcome(deferredFailures[i][0], file, deferredFailures[i][1], now, false);
+        }
+        deferredFailures = null;
+      }
+
+      const redirectFailure = isP2PRedirect(res);
+      const noRangeFailure = !redirectFailure && noRangeOn200 && res.status === 200;
+      const outcome = redirectFailure
+        ? MediaOutcome.Redirect
+        : (noRangeFailure ? MediaOutcome.NoRange : classifyHttpFailure(res.status));
+      if (outcome !== null) {
+        if (redirectFailure || noRangeFailure) {
+          res.body?.cancel().catch(noop);
+        } else {
+          lastErrorResponse?.body?.cancel().catch(noop);
+          lastErrorResponse = res;
+        }
+        hosts.recordOutcome(current, file, outcome, now, false);
+        logger.warn(
+          redirectFailure
+            ? `[player-interceptor] P2P redirect detected in ${via}, retrying on another host`
+            : `[player-interceptor] ${via} HTTP error, retrying on another host`,
+          redirectFailure
+            ? { from: current.hostname, to: res.type === 'opaqueredirect' ? 'opaqueredirect' : res.url }
+            : { from: current.hostname, status: res.status, outcome }
+        );
+        current = attempt < MAX_HOST_RETRIES ? nextCandidate(candidates, tried, file) : null;
+        continue;
+      }
+
+      lastErrorResponse?.body?.cancel().catch(noop);
+      lastErrorResponse = null;
+      return { response: res, candidate: current };
+    }
+
+    if (signal?.aborted) {
+      signal.throwIfAborted();
+    }
+    if (lastErrorResponse !== null) {
+      const fallback = lastErrorResponse;
+      lastErrorResponse = null;
+      return { response: fallback, candidate: null };
+    }
+    throw new unsafeWindow.TypeError('Failed to fetch');
+  } finally {
+    lastErrorResponse?.body?.cancel().catch(noop);
+    hosts.endFlight();
+  }
+}
+
+function classifyHttpFailure(status: number): MediaOutcome | null {
+  if (status >= 200 && status < 300) return null;
+  if (status === 401 || status === 403) return MediaOutcome.Refused;
+  if (status === 404 || status === 410) return MediaOutcome.Missing;
+  if (status === 412 || status === 429 || status === 503) return MediaOutcome.Throttled;
+  if (status === 408 || status >= 500) return MediaOutcome.ServerError;
+  return null;
+}
+
+function nextCandidate(candidates: readonly MediaCandidate[], tried: ReadonlySet<string>, file: MediaFile | null) {
+  const now = performance.now();
+  return defaultCandidate(
+    candidates.filter(candidate => !tried.has(candidate.hostname) && !hosts.isCoolingDown(candidate.hostname, now)),
+    file,
+    now
+  );
 }

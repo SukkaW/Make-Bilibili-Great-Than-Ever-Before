@@ -609,7 +609,7 @@ export function createThreadRipper(player: MakeBilibiliGreatThanEverBeforeHook['
     busy.set(hostname, (busy.get(hostname) ?? 0) + 1);
     if (seg.end - att.pos + 1 >= FULL_SAMPLE) model.noteProbe(hostname, job.file, att.startedAt);
     // Work resumes after idle: silence from every host means the network is down only from here on
-    if (running.size === 0) model.noteBytes(att.startedAt);
+    model.beginFlight(att.startedAt);
     running.add(att);
     seg.attempts.add(att);
     seg.tried.add(hostname);
@@ -622,6 +622,8 @@ export function createThreadRipper(player: MakeBilibiliGreatThanEverBeforeHook['
       } catch (e) {
         logger.error('[thread-ripper] attempt crashed', e);
         outcome = MediaOutcome.Network;
+      } finally {
+        model.endFlight();
       }
       busy.set(hostname, busy.get(hostname)! - 1);
       running.delete(att);
