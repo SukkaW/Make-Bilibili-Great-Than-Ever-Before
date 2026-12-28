@@ -30,6 +30,8 @@ const enhanceLive: MakeBilibiliGreatThanEverBeforeModule = {
   description: '增强直播（原画画质、其他修复）',
   onLive({ addStyle, onBeforeFetch, onResponse }) {
     let forceHighestQuality = true;
+    let rewroteStream = false;
+    watchQualityMenu(() => forceHighestQuality && !rewroteStream);
 
     const urlMap = flru<string>(300);
 
@@ -62,6 +64,7 @@ const enhanceLive: MakeBilibiliGreatThanEverBeforeModule = {
 
           logger.info('force quality', url, '->', finalUrl);
 
+          rewroteStream = true;
           urlMap.set(finalUrl, url);
         }
         if (smtcdnsRegexp.test(finalUrl)) {
@@ -105,3 +108,77 @@ const enhanceLive: MakeBilibiliGreatThanEverBeforeModule = {
 };
 
 export default enhanceLive;
+
+const liveRoomPath = /^\/(?:blanc\/)?\d+/;
+const original = /原画|原畫|[48]K|杜比|Original/i;
+const gated = /开通|付费|会员|购买|登录|试用/;
+
+// Some rooms use opaque stream paths. Try the native menu once during startup.
+function watchQualityMenu(enabled: () => boolean) {
+  if (unsafeWindow.top !== unsafeWindow || !liveRoomPath.test(unsafeWindow.location.pathname)) {
+    return;
+  }
+  let attempts = 0;
+  const room = unsafeWindow.location.pathname;
+  let timer: number;
+  const controller = new AbortController();
+  const stop = () => {
+    controller.abort();
+    self.clearInterval(timer);
+  };
+  const active = () => !controller.signal.aborted && enabled() && room === unsafeWindow.location.pathname;
+  timer = self.setInterval(() => {
+    if (!active() || ++attempts > 30) {
+      stop();
+      return;
+    }
+    const menu = document.querySelector<HTMLElement>('.live-player-mounter .quality-wrap, #live-player .quality-wrap');
+    const current = menu?.querySelector('.selected-qn')?.textContent.trim();
+    if (!menu || !current) {
+      const video = document.querySelector<HTMLVideoElement>('.live-player-mounter video, #live-player video');
+      if (video && video.readyState >= 2 && attempts % 5 === 0) {
+        video.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      }
+      return;
+    }
+    if (original.test(current)) {
+      stop();
+      return;
+    }
+    const open = Boolean(menu.querySelector('.list-it'));
+    if (!open) {
+      menu.dispatchEvent(new MouseEvent('mouseenter'));
+      menu.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    }
+    self.setTimeout(() => {
+      if (!active() || !menu.isConnected) {
+        return;
+      }
+      const items = menu.querySelectorAll<HTMLElement>('.list-it');
+      for (const item of items) {
+        const label = item.textContent;
+        if (original.test(label) && !gated.test(label)
+          && !item.matches('.disabled, [disabled], [aria-disabled="true"]')
+          && !item.querySelector('[class*="lock"], [class*="vip"], [class*="pay"]')) {
+          stop();
+          if (!item.classList.contains('selected')) {
+            item.click();
+          }
+          break;
+        }
+      }
+      if (items.length > 1) {
+        stop();
+      }
+      if (!open && !menu.matches(':hover')) {
+        menu.dispatchEvent(new MouseEvent('mouseleave'));
+      }
+    }, 160);
+  }, 650);
+
+  document.addEventListener('click', e => {
+    if (e.isTrusted && e.target instanceof Element && e.target.closest('.quality-wrap .list-it')) {
+      stop();
+    }
+  }, { capture: true, signal: controller.signal });
+}
